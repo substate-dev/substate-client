@@ -132,12 +132,21 @@ fn key_record(r: &keys::Record, actor: &SessionId) -> String {
     )
 }
 
-/// A bounded listing of keys, or one key read with all its metadata.
+/// The whole of a value that a listing shortens, for the one who reads its key.
+fn whole(r: &keys::Record) -> Option<String> {
+    let value = r.value.as_ref().filter(|_| r.status.ends_with('…'))?;
+    let text: String = value.to_string().chars().map(safe_char).collect();
+    Some(format!("  value={text}\n"))
+}
+
+/// A bounded listing of keys, or one key read with all it holds.
 pub fn state(keys: &[keys::Record], actor: &SessionId, read: bool) -> String {
     let mut lines: Vec<_> = keys.iter().map(|r| key_record(r, actor)).collect();
+    let mut value = None;
     if let [r] = keys
         && read
     {
+        value = whole(r);
         if let Some(commit) = &r.commit {
             lines.push(format!("  commit={commit}"));
         }
@@ -157,7 +166,7 @@ pub fn state(keys: &[keys::Record], actor: &SessionId, read: bool) -> String {
         "Use substate read KEY --session NAME to inspect one.",
         String::clone,
     )
-    .0
+    .0 + &value.unwrap_or_default()
 }
 
 fn key_notice(n: &keys::Notice, lookup: &Lookup<'_>) -> String {

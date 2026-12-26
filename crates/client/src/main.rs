@@ -376,6 +376,7 @@ fn run(args: &[&str], joins: bool, line: Option<Line>) -> io::Result<()> {
         ["watch", "--role", name, "--release", "--session", session] => {
             return roles::release(name, session, line);
         }
+        ["prompt", role, "--session", name] => return roles::prompt(role, name),
         ["comment", words @ .., "--session", name] => return comments::comment(words, name),
         ["comments", words @ .., "--session", name] => return comments::list(words, name),
         ["fails", words @ .., "--session", name] => return failures::run(words, name),

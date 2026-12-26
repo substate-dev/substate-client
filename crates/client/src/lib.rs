@@ -2,6 +2,7 @@
 pub mod behavior;
 pub mod fixture;
 pub mod output;
+pub mod prompts;
 pub mod remote;
 pub mod report;
 pub mod verdict;

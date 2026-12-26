@@ -19,7 +19,7 @@ const GROUPS: [(&str, &[&str]); 6] = [
     (
         "Shared state",
         &[
-            "set", "read", "keys", "watch", "unwatch", "tell", "rule", "mcp",
+            "set", "read", "keys", "watch", "unwatch", "tell", "rule", "prompt", "mcp",
         ],
     ),
     ("Comments on code", &["comment", "comments"]),
@@ -255,6 +255,20 @@ enum Command {
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Print the prompt of a role, for an agent asked to be it
+    #[command(
+        long_about = "Print the prompt of a role, for an agent asked to be it: the repository's\n\
+            own version, the key prompts/NAME, or else the original. The roles with one\n\
+            are coordinator, code-review, ui-review, fixer and tech-lead, and your-own\n\
+            sets up another. Any role the repository defined works too."
+    )]
+    Prompt {
+        /// The role, such as coordinator.
+        #[arg(value_name = "ROLE")]
+        name: String,
+        #[command(flatten)]
+        session: Named,
     },
     /// List keys people set, or every key a pattern covers
     #[command(
@@ -691,6 +705,7 @@ impl Cli {
             | Command::Watch { .. }
             | Command::Unwatch { .. }
             | Command::Rule { .. }
+            | Command::Prompt { .. }
             | Command::Tell { .. }
             | Command::Comment { .. }
             | Command::Comments { .. }
@@ -850,6 +865,11 @@ fn state(command: Command, mut word: impl FnMut(&str)) {
             }
             if json {
                 word("--json");
+            }
+        }
+        Command::Prompt { name, session } => {
+            for part in ["prompt", &name, "--session", &session.session] {
+                word(part);
             }
         }
         Command::Keys { prefix, session } => {

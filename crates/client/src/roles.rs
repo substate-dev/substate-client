@@ -2,14 +2,60 @@
 //! it and `substate watch --role` waits for its work. Instructions stay with
 //! the agent.
 use crate::{Home, live::Line, registration};
+use serde_json::Value;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
+use substate_client::prompts;
 use substate_client::remote::{EventStream, Remote};
 use substate_protocol::{
     SessionId,
     roles::{Action, Reply},
     routing::Operation,
 };
+
+/// Print the prompt an agent follows to be this role: the repository's own
+/// version, else the original, else what any role it defined takes.
+pub(super) fn prompt(name: &str, session: &str) -> io::Result<()> {
+    let (remote, id) = connect(name, &Action::Watch, session)?;
+    let text = chosen(name, |under| {
+        let key = remote.status(&id, &format!("{under}/{name}"));
+        Ok(key
+            .map_err(io::Error::other)?
+            .and_then(|key| key.value)
+            .unwrap_or_default())
+    })?;
+    writeln!(io::stdout(), "{}", text.trim_end())
+}
+
+/// `held` is what the key for this role holds under a prefix.
+fn chosen(name: &str, held: impl Fn(&str) -> io::Result<Value>) -> io::Result<String> {
+    if let Some(own) = held("prompts")?.as_str()
+        && !own.trim().is_empty()
+    {
+        return Ok(shown(own));
+    }
+    if let Some(text) = prompts::original(name) {
+        return Ok(text);
+    }
+    if held("substate/roles")?.is_null() {
+        return Err(io::Error::other(unknown(name)));
+    }
+    Ok(prompts::plain(name))
+}
+
+/// Someone else wrote it, so nothing in it may drive a terminal.
+fn shown(text: &str) -> String {
+    text.chars()
+        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+        .collect()
+}
+
+fn unknown(name: &str) -> String {
+    format!(
+        "no role {name} here. The roles with a prompt: {}. substate keys 'substate/roles/*' lists this repository's own",
+        prompts::NAMES.join(", ")
+    )
+}
 
 /// Hand back the work this session holds for the role, and say what it
 /// does next.
@@ -67,3 +113,47 @@ pub(super) fn watch(name: &str, session: &str, line: Option<Line>) -> io::Result
 
 const LOST: &str = "lost the connection to Substate; run substate watch --role again";
 const STALE: &str = "this session has ended; run substate start, then substate watch --role again";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The prompt of `name` where the repository holds only this key.
+    fn told(name: &str, key: &str, value: &str) -> io::Result<String> {
+        chosen(name, |under| {
+            Ok(if format!("{under}/{name}") == key {
+                value.into()
+            } else {
+                Value::Null
+            })
+        })
+    }
+
+    #[test]
+    fn a_repositorys_own_prompt_comes_first() {
+        assert_eq!(
+            told("fixer", "prompts/fixer", "Fix it.\u{1b}[2J").unwrap(),
+            "Fix it.[2J"
+        );
+    }
+
+    #[test]
+    fn a_role_without_its_own_prompt_has_the_original() {
+        for value in ["", " \n"] {
+            let text = told("fixer", "prompts/fixer", value).unwrap();
+            assert_eq!(Some(text), prompts::original("fixer"));
+        }
+    }
+
+    #[test]
+    fn a_role_the_repository_defined_is_listened_for() {
+        let text = told("tester", "substate/roles/tester", "defined").unwrap();
+        assert!(text.contains("role tester here"), "{text}");
+    }
+
+    #[test]
+    fn a_name_that_is_no_role_says_which_are() {
+        let refused = told("reviewer", "", "").unwrap_err().to_string();
+        assert!(refused.contains("code-review"), "{refused}");
+    }
+}

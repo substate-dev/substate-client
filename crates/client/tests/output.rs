@@ -238,7 +238,15 @@ fn a_replay_over_the_budget_says_how_much_it_leaves_out() {
 
 /// How a key that CI set to `red` is listed.
 fn listed(commit: Option<&str>) -> String {
-    let record = keys::Record {
+    printed(red(commit), true)
+}
+
+fn printed(record: keys::Record, read: bool) -> String {
+    state(&[record], &SessionId("mine".into()), read)
+}
+
+fn red(commit: Option<&str>) -> keys::Record {
+    keys::Record {
         value: None,
         key: "deploy/site".into(),
         status: "red".into(),
@@ -253,8 +261,35 @@ fn listed(commit: Option<&str>) -> String {
         detail: None,
         link: None,
         expires_at: None,
+    }
+}
+
+/// A key whose value is too long for a listing, and has a control in it.
+fn long(read: bool) -> String {
+    let record = keys::Record {
+        status: "Look f…".into(),
+        value: Some(
+            format!(
+                "Look for what is there already. {}\u{202e}",
+                "x".repeat(900)
+            )
+            .into(),
+        ),
+        ..red(None)
     };
-    state(&[record], &SessionId("mine".into()), true)
+    printed(record, read)
+}
+
+#[test]
+fn a_long_value_is_whole_when_its_key_is_read() {
+    let text = long(true);
+    assert!(text.contains(&"x".repeat(900)), "{text}");
+    assert!(!text.contains('\u{202e}'));
+}
+
+#[test]
+fn a_long_value_stays_short_in_a_listing() {
+    assert_eq!(long(false).lines().count(), 1);
 }
 
 #[test]

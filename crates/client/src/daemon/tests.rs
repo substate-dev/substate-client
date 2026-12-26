@@ -1339,6 +1339,18 @@ fn a_key_that_is_read_shows_its_whole_commit() {
 }
 
 #[test]
+fn a_long_value_is_whole_when_its_key_is_read() {
+    let (lab, _) = holding(KEY);
+    let value = "x".repeat(900);
+    if let Some(record) = lab.service.record.lock().unwrap().as_mut() {
+        record.status = "xxx…".into();
+        record.value = Some(value.as_str().into());
+    }
+    let text = says(&lab, &["read", KEY]).unwrap();
+    assert!(text.contains(&value), "{text}");
+}
+
+#[test]
 fn a_set_at_an_old_version_says_that_it_conflicts() {
     let (lab, _) = holding(KEY);
     let failed = says(&lab, &["set", KEY, "ready", "--if-version", "42"]);
