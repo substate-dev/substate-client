@@ -114,13 +114,18 @@ impl Service for FakeService<'_> {
                     advice,
                     path,
                     lines,
-                    other: None,
+                    // Its first session is the only one that another waits for.
+                    other: (advice == Advice::Yield).then(|| self.scenario.sessions[0].0.clone()),
                     branch: None,
                     repeat: false,
                     rebase: false,
                     // Every branch in login.json is pushed, so a yield says so.
                     pushed: advice == Advice::Yield,
                     waiting: false,
+                    early: false,
+                    title: None,
+                    shared: false,
+                    issue: None,
                     build_on: None,
                 });
             }

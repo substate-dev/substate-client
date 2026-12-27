@@ -235,12 +235,8 @@ impl Checkout {
             fingerprints.mark_head(&state.head);
         }
         if include_untracked {
-            let paths = output(
-                &self.root,
-                &["ls-files", "-z", "--others", "--exclude-standard"],
-            )?;
-            for path in paths.split(|&b| b == 0).filter(|p| !p.is_empty()) {
-                files.entry(utf8(path)?.to_owned()).or_default();
+            for path in untracked(&self.root)? {
+                files.entry(path).or_default();
             }
         }
 
@@ -255,6 +251,7 @@ impl Checkout {
             task_title: None,
             session_name: None,
             doing: None,
+            issue: None,
             tool: None,
             tool_session: None,
             git,
@@ -605,4 +602,14 @@ fn hunk_side(spec: &[u8]) -> Option<(u32, u32)> {
     let spec = str::from_utf8(spec).ok()?;
     let (start, count) = spec.split_once(',').unwrap_or((spec, "1"));
     Some((start.parse().ok()?, count.parse().ok()?))
+}
+
+/// The files Git doesn't track and isn't told to ignore.
+fn untracked(root: &Path) -> io::Result<Vec<String>> {
+    let paths = output(root, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+    paths
+        .split(|&b| b == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| Ok(utf8(path)?.to_owned()))
+        .collect()
 }

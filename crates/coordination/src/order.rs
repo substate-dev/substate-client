@@ -172,6 +172,7 @@ impl<'a> Change<'a> {
                 .is_some_and(|(m, t)| m.stale(t)),
             pushed: theirs.is_some_and(|file| file.pushed.is_some()),
             news,
+            early: false,
         }
     }
 
@@ -330,6 +331,7 @@ impl<'a> Change<'a> {
                     rebase: of_leader(&|m| to.file.stale(m.file)),
                     pushed: of_leader(&|m| m.file.pushed.is_some()),
                     news: news && advice == Advice::Yield,
+                    early: false,
                 };
                 let entries = decisions.entry(to.id).or_default();
                 // Adjacent yields to different leaders clear independently.

@@ -38,47 +38,96 @@ fn field(value: &str, limit: usize) -> String {
     text
 }
 
-/// A session's name whole, since agents type it back into commands; names
-/// are already short and safe, so only unsafe characters are replaced.
-fn session(name: &str) -> String {
-    field(name, substate_protocol::MAX_SESSION_NAME)
+/// Another session as people and agents are shown it: its branch and title,
+/// which say whose work it is. An ID only where they can't tell it apart.
+#[derive(Clone, Copy, Default)]
+pub struct Who<'a> {
+    pub branch: Option<&'a str>,
+    /// Someone's words, so always quoted.
+    pub title: Option<&'a str>,
+    /// The name in its key.
+    pub id: Option<&'a str>,
+    /// Others are on its branch too.
+    pub shared: bool,
 }
 
-/// The other session as advice names it: its branch first, which says
-/// whose work it is, then the session agents type back into commands.
+impl<'a> Who<'a> {
+    fn of(signal: &'a Signal) -> Self {
+        Self {
+            branch: signal.branch.as_deref(),
+            title: signal.title.as_deref(),
+            id: signal.other.as_deref(),
+            shared: signal.shared,
+        }
+    }
+
+    /// What `substate tell` calls it: its branch, unless that names others too
+    /// or isn't safe to paste as one word of a shell command.
+    fn address(&self) -> Option<&'a str> {
+        let word = |name: &&str| {
+            !name.starts_with('-')
+                && name.len() <= MAX_BRANCH
+                && name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c))
+        };
+        let branch = self.branch.filter(|_| !self.shared).filter(word);
+        branch.or(self.id.filter(word))
+    }
+}
+
+/// A branch's name longer than this is cut where it is shown.
+const MAX_BRANCH: usize = 64;
+
+impl std::fmt::Display for Who<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let title = self.title.map(|t| format!("\"{}\"", field(t, 64)));
+        let id = self.id.map(|id| format!("session {}", field(id, 64)));
+        match (self.branch.map(|b| field(b, MAX_BRANCH)), title, id) {
+            (Some(branch), Some(title), _) => write!(f, "{branch} ({title})"),
+            (Some(branch), None, Some(id)) if self.shared => write!(f, "{branch} ({id})"),
+            (Some(name), None, _) | (None, Some(name), _) => f.write_str(&name),
+            (None, None, Some(id)) => f.write_str(&id),
+            (None, None, None) => f.write_str("Another session"),
+        }
+    }
+}
+
+/// The other session as advice names it: its issue, if it has one, first.
 fn other(signal: &Signal) -> String {
-    work(signal.branch.as_deref(), signal.other.as_deref())
+    let who = Who::of(signal);
+    match &signal.issue {
+        Some(issue) => format!("{} on {who}", field(issue, 20)),
+        None => who.to_string(),
+    }
 }
 
-/// What a session that starts beside others in one checkout is told, as
-/// each reports every edit there: their names, with any title.
+/// What a session that starts beside `others` in one checkout is told, as
+/// each reports every edit there.
 #[must_use]
-pub fn beside(own: &str, others: &[(String, Option<String>)]) -> String {
-    let named = others.iter().take(MAX_LINES).map(|(name, title)| {
-        let title = title.as_deref().map(|t| format!(" (\"{}\")", field(t, 64)));
-        session(name) + &title.unwrap_or_default()
-    });
-    let mut names = named.collect::<Vec<_>>().join(", ");
+pub fn beside(others: &[String]) -> String {
+    let mut names = others[..others.len().min(MAX_LINES)].join(", ");
     if let more @ 1.. = others.len().saturating_sub(MAX_LINES) {
         names += &format!(" and {more} more");
     }
     format!(
         "Already at work in this checkout: {names}. Substate can't tell your edits from theirs here, \
          so it won't warn either of you about the other's, and one commit can take in both. Unless \
-         the user wants you in this checkout, run substate end --session {}, then start again in a \
-         Git worktree of your own.\n",
-        session(own)
+         the user wants you in this checkout, run substate end, then start again in a Git worktree \
+         of your own.\n"
     )
 }
 
-/// Someone's work: the branch, then the session if it is known.
-pub fn work(branch: Option<&str>, name: Option<&str>) -> String {
-    match (branch.map(|b| field(b, 64)), name.map(session)) {
-        (Some(branch), Some(name)) => format!("{branch} (session {name})"),
-        (Some(branch), None) => branch,
-        (None, Some(name)) => name,
-        (None, None) => "Another session".into(),
-    }
+/// What a session is told whose issue others work on too, the first by the
+/// name in its key.
+#[must_use]
+pub fn same_issue(issue: &str, first: &str, others: &[String]) -> String {
+    format!(
+        "Also working on {}: {}. See that you don't do the same work twice: substate read substate/sessions/{}",
+        field(issue, 20),
+        some(others),
+        field(first, 64)
+    )
 }
 
 fn listing<T>(
@@ -163,7 +212,7 @@ pub fn state(keys: &[keys::Record], actor: &SessionId, read: bool) -> String {
     listing(
         &lines,
         false,
-        "Use substate read KEY --session NAME to inspect one.",
+        "Use substate read KEY to inspect one.",
         String::clone,
     )
     .0 + &value.unwrap_or_default()
@@ -176,7 +225,12 @@ fn key_notice(n: &keys::Notice, lookup: &Lookup<'_>) -> String {
             .messages
             .iter()
             .map(|m| {
-                let from = work(m.branch.as_deref(), Some(&m.from));
+                let from = Who {
+                    branch: m.branch.as_deref(),
+                    title: m.title.as_deref(),
+                    id: Some(&m.from),
+                    shared: m.shared,
+                };
                 format!("{from} tells you: {}", field(&m.text, keys::MAX_MESSAGE))
             })
             .collect();
@@ -282,12 +336,12 @@ fn location(path: &str, lines: Option<Lines>) -> String {
 }
 
 /// A wake headed with the work it is for, as one listener for several
-/// sessions prints it: the branch first, then the session.
-pub fn for_session(branch: Option<&str>, session: &str, text: &str) -> String {
-    let session = field(session, 64);
-    match branch.map(|b| field(b, 64)) {
-        Some(branch) => format!("For {branch} (session {session}):\n{text}"),
-        None => format!("For session {session}:\n{text}"),
+/// worktrees prints it: the branch, then where to act on it.
+pub fn for_worktree(branch: Option<&str>, root: &str, text: &str) -> String {
+    let root = field(root, 400);
+    match branch.map(|b| field(b, MAX_BRANCH)) {
+        Some(branch) => format!("For {branch} in {root}:\n{text}"),
+        None => format!("For {root}:\n{text}"),
     }
 }
 
@@ -327,7 +381,7 @@ fn some(items: &[String]) -> String {
     }
 }
 
-/// Whether a wake `for_session` headed says anything the same listener has
+/// Whether a wake `for_worktree` headed says anything the same listener has
 /// not `printed` for another of its sessions: one agent holds them all, and
 /// a message sent to each would reach it once for each.
 pub fn news(wake: &str, printed: &mut Vec<String>) -> bool {
@@ -421,7 +475,7 @@ fn notice(n: &Notice, lookup: &Lookup<'_>) -> String {
             format!("{head} landed on {branch}{change}. {}", hint(hints::LANDED))
         }
         Kind::Red if n.branch == "main" => format!(
-            "Checks on main are red at {head}. Read it with substate read substate/health/main --session NAME. A session watching the fixer role is asked to fix it."
+            "Checks on main are red at {head}. Read it with substate read substate/health/main. A session watching the fixer role is asked to fix it."
         ),
         Kind::Red => {
             format!("{branch} is red at {head}. Review the failing checks before integrating.")
@@ -434,7 +488,8 @@ fn notice(n: &Notice, lookup: &Lookup<'_>) -> String {
 
 // One line per other session and instruction, naming every place it covers,
 // so a wake states each instruction once. Notes and continues need no action:
-// each kind is one line, whoever the others are.
+// each kind is one line, whoever the others are. So are the sessions met before
+// anyone is in line: the instruction is the same for all.
 fn groups_for_display(signals: Vec<(usize, Signal)>) -> Vec<Item> {
     let mut index = std::collections::BTreeMap::new();
     let mut groups = Vec::<Vec<(usize, Signal)>>::new();
@@ -442,6 +497,7 @@ fn groups_for_display(signals: Vec<(usize, Signal)>) -> Vec<Item> {
         let quiet = matches!(signal.advice, Advice::Note | Advice::Continue);
         let key = (
             signal.advice as u8,
+            signal.early,
             if quiet { None } else { signal.other.clone() },
             if quiet { None } else { signal.branch.clone() },
             signal.rebase,
@@ -496,9 +552,49 @@ fn places(signals: &[(usize, Signal)], label: impl Fn(&Signal) -> Option<String>
     text
 }
 
+/// Others change the same lines, and no one is in line yet. The places give
+/// way to what to do, which is always whole.
+fn met(signals: &[(usize, Signal)]) -> String {
+    let mut others = Vec::<(String, Vec<(usize, Signal)>)>::new();
+    for (order, signal) in signals {
+        let name = other(signal);
+        let i = others
+            .iter()
+            .position(|(known, _)| *known == name)
+            .unwrap_or_else(|| {
+                others.push((name, Vec::new()));
+                others.len() - 1
+            });
+        others[i].1.push((*order, signal.clone()));
+    }
+    let tell = Who::of(&signals[0].1).address();
+    let tell = tell.filter(|_| others.len() == 1).unwrap_or("OTHER");
+    let todo = format!(
+        "Carry on: the first to push goes first. If your part stands alone, push it now. If you're solving the same thing, settle it: substate tell {tell} \"one line\"."
+    );
+    let places = |signals: &[(usize, Signal)]| places(signals, |_| None);
+    let who = match &others[..] {
+        [(name, theirs)] => format!("{name} is changing {} too", places(theirs)),
+        _ => {
+            let each: Vec<String> = others
+                .iter()
+                .map(|(name, theirs)| format!("{name} in {}", places(theirs)))
+                .collect();
+            format!(
+                "Others are changing the same lines as you: {}",
+                each.join("; ")
+            )
+        }
+    };
+    let rest = "No one has pushed yet.";
+    let room = MAX_CHARS.saturating_sub(todo.chars().count() + rest.len() + 3);
+    format!("{}. {rest} {todo}", field(&who, room))
+}
+
 fn grouped(signals: &[(usize, Signal)], lookup: &Lookup<'_>) -> String {
     let first = &signals[0].1;
     match first.advice {
+        Advice::Note if first.early => met(signals),
         Advice::Note => format!(
             "Others changed {}. Carry on: where your lines meet, the first to push goes first.",
             places(signals, |s| s
@@ -532,7 +628,7 @@ impl Item {
             // a session already waiting hears the rest with its next wake,
             // or when it reads its advice, as before it pushes.
             Self::Signals(s) => {
-                !matches!(s[0].1.advice, Advice::Note | Advice::Continue)
+                (s[0].1.early || !matches!(s[0].1.advice, Advice::Note | Advice::Continue))
                     && !s
                         .iter()
                         .all(|(_, signal)| signal.repeat || (signal.waiting && !read))
@@ -544,7 +640,8 @@ impl Item {
     // it: taken as read with the wake it rides on, never printed.
     fn unsaid(&self) -> bool {
         matches!(self, Self::Signals(s)
-            if s[0].1.advice == Advice::Note || s.iter().all(|(_, signal)| signal.repeat))
+            if (s[0].1.advice == Advice::Note && !s[0].1.early)
+                || s.iter().all(|(_, signal)| signal.repeat))
     }
 
     fn line(&self, keys: &[keys::Notice], lookup: &Lookup<'_>) -> String {
@@ -617,20 +714,15 @@ pub fn wake_with(
         return None;
     }
     let (items, unsaid): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|i| !i.unsaid());
-    let (text, shown) = listing(
-        &items,
-        replay,
-        "Use substate keys --session NAME for details.",
-        |item| {
-            let line = item.line(&keys, lookup);
-            // Never deliver a partial instruction if a substitution grows too long.
-            if line.chars().count() > MAX_CHARS {
-                item.line(&keys, &|_, _| None)
-            } else {
-                line
-            }
-        },
-    );
+    let (text, shown) = listing(&items, replay, "Use substate keys for details.", |item| {
+        let line = item.line(&keys, lookup);
+        // Never deliver a partial instruction if a substitution grows too long.
+        if line.chars().count() > MAX_CHARS {
+            item.line(&keys, &|_, _| None)
+        } else {
+            line
+        }
+    });
     // Hand back each key shown, with only the told entries shown.
     let mut plain = std::collections::BTreeSet::new();
     let mut entries = std::collections::BTreeSet::new();
@@ -672,38 +764,4 @@ pub fn wake_with(
             position,
         },
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::render;
-    use std::num::NonZeroU32;
-    use substate_protocol::{Advice, Lines, ReportId, Signal};
-
-    #[test]
-    fn advice_names_the_other_session_whole_so_it_can_be_typed_back() {
-        let name = format!("auto-{}", "0123456789abcdef".repeat(4));
-        for advice in [Advice::Yield, Advice::Possible, Advice::Note] {
-            let signal = Signal {
-                position: 1,
-                report: ReportId("r".into()),
-                advice,
-                path: "src/articles.ts".into(),
-                lines: Some(Lines {
-                    start: NonZeroU32::MIN,
-                    end: NonZeroU32::MIN,
-                }),
-                other: Some(name.clone()),
-                branch: None,
-                repeat: false,
-                rebase: false,
-                pushed: false,
-                waiting: false,
-                build_on: None,
-            };
-            let text = render(&signal);
-            assert!(text.contains(&name), "{text}");
-            assert!(!text.contains('…'), "{text}");
-        }
-    }
 }

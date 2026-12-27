@@ -1,20 +1,26 @@
-//! A local CLI default, separate from the daemon's opaque registration ID.
+//! Which session a command acts as: its checkout's, by an ID that says nothing
+//! of it. Separate from the daemon's opaque registration ID.
 use std::io;
 use std::path::Path;
 use substate_protocol::{SessionId, Surface};
 
 pub(super) fn default_session() -> io::Result<SessionId> {
-    // Fixture actors are named in the scenario, independent of any checkout.
+    session_in(&std::env::current_dir()?)
+}
+
+/// The session of the checkout at `dir`.
+pub(super) fn session_in(dir: &Path) -> io::Result<SessionId> {
+    // A fixture has no checkouts: its actors go by their directories' names.
     if crate::fixture_mode()? {
-        return Err(io::Error::other(crate::HELP));
+        let name = dir.file_name().and_then(|name| name.to_str());
+        return Ok(SessionId(name.unwrap_or_default().into()));
     }
     let run = substate_client::remote::cloud_run(&crate::Home::base_path()?);
-    let dir = std::env::current_dir()?;
-    let checkout = checkout_session(&dir, run.as_deref(), None)?;
+    let checkout = checkout_session(dir, run.as_deref(), None)?;
     let Some(agent) = agent() else {
         return Ok(checkout);
     };
-    let own = checkout_session(&dir, run.as_deref(), Some(&agent))?;
+    let own = checkout_session(dir, run.as_deref(), Some(&agent))?;
     // Without a daemon to ask, no other agent is at work here.
     Ok(ask(&checkout, own, agent).unwrap_or(checkout))
 }

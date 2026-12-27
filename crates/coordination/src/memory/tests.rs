@@ -113,6 +113,19 @@ fn a_note_wakes_no_one() {
 }
 
 #[test]
+fn lines_that_meet_before_a_push_wake_only_the_second_there() {
+    let edit = |span: std::ops::RangeInclusive<u32>| work().and(FILE, span);
+    let met = local()
+        .reports("login", edit(1..=5))
+        .reports("expiry", edit(4..=6));
+    let batch = met.wakes("expiry", 0).unwrap();
+    assert_eq!(advice(&batch), [(2, Advice::Note)]);
+    assert!(batch.signals().all(|signal| signal.early));
+    assert_eq!(met.wakes("expiry", batch.position), None);
+    assert_eq!(met.wakes("login", 0), None);
+}
+
+#[test]
 fn pending_notes_follow_the_wake_in_the_same_batch() {
     let met = noted().reports("expiry", pushed(1..=5));
     let batch = met.wakes("login", 0).unwrap();
@@ -285,4 +298,22 @@ fn a_key_with_time_left_stays() {
         (value, lasts.service.next_expiry()),
         (Some("ready".into()), Some(3))
     );
+}
+
+/// What `expiry` is told of the issue `login` works on, where that one's
+/// branch has this name.
+fn told_issue(branch: &str) -> Option<String> {
+    let on = |branch: &str, name: &str| pushed(1..=5).branch(branch).named(name);
+    let service = local()
+        .reports("login", on(branch, "login"))
+        .does("login", set("substate/issues", vec!["ENG"]))
+        .reports("expiry", on("eng-57", "expiry"));
+    let batch = service.wakes("expiry", 0).unwrap();
+    batch.signals().next().unwrap().issue.clone()
+}
+
+#[test]
+fn advice_names_the_other_sessions_issue_if_it_has_one() {
+    assert_eq!(told_issue("eng-42-login").as_deref(), Some("ENG-42"));
+    assert_eq!(told_issue("sha-256"), None);
 }

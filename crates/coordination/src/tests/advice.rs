@@ -81,13 +81,12 @@ fn a_yield_names_the_leader_as_its_session_key_does() {
 }
 
 #[test]
-fn a_leader_without_a_name_stays_unnamed() {
+fn a_leader_with_no_name_is_told_by_its_id() {
     let named = team().reports("first", pushed(1..=5).named("Expiry"));
     // The name left with its session.
     let unnamed = named.pushes("second", 1..=5).leaves("first");
     let team = unnamed.reports("third", pushed(1..=5).named("late"));
-    assert_eq!(team.heard_one("third").other, None);
-    assert_eq!(team.heard_one("second").other, None);
+    assert_eq!(team.heard_one("third").other.as_deref(), Some("second"));
 }
 
 /// `b` waits for a branch that has a name.

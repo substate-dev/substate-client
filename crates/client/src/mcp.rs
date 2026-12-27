@@ -1,4 +1,4 @@
-//! `substate mcp --session NAME`: a session's keys over the Model Context
+//! `substate mcp`: its checkout's session's keys over the Model Context
 //! Protocol on standard input and output. Every key change is the event
 //! `substate.key_changed` of the Events extension (SEP-3415), by push or poll,
 //! and its payload is the line `watch --json` prints. Reading and setting a
@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use substate_protocol::keys;
+use substate_protocol::{SessionId, keys};
 
 const EVENTS: &str = "io.modelcontextprotocol/events";
 const EVENT: &str = "substate.key_changed";
@@ -54,23 +54,23 @@ pub(crate) trait Keys: Send + Sync + 'static {
 }
 
 struct Session {
-    name: String,
+    id: SessionId,
     /// The version of the session's own keys last told, by key.
     told: Mutex<HashMap<String, u64>>,
 }
 
 impl Keys for Session {
     fn read(&self, key: &str) -> io::Result<Value> {
-        crate::watch::current(key, &self.name)
+        crate::watch::current(key, &self.id.0)
     }
 
     fn set(&self, key: &str, value: &Value, lasts: Option<&str>) -> io::Result<Value> {
-        crate::watch::saved(key, value, lasts, &self.name)
+        crate::watch::saved(key, value, lasts, &self.id.0)
     }
 
     fn changes(&self) -> io::Result<Vec<Value>> {
         // A watch ends with its wake, so each names every key again.
-        let words = ["watch", "**", "--session", &self.name];
+        let words = ["watch", "**"];
         let mut out = vec![];
         crate::session_command(&words, true, &mut out)?;
         let mut changes = vec![];
@@ -89,8 +89,9 @@ impl Keys for Session {
         // `watch --json` tells the session's advice and notes as words; here
         // they are keys like any other.
         if told {
+            let handle = crate::watch::Reader::open(&self.id.0)?.session;
             for part in [keys::ADVICE, keys::NOTES] {
-                let key = keys::session_key(&self.name, part);
+                let key = keys::session_key(handle.short(), part);
                 let value = self.read(&key)?;
                 let version = value["version"].as_u64().unwrap_or_default();
                 if lock(&self.told).insert(key, version) != Some(version) {
@@ -102,10 +103,9 @@ impl Keys for Session {
     }
 }
 
-pub(super) fn serve(name: &str) -> io::Result<()> {
-    substate_protocol::keys::validate_key(name).map_err(|_| io::Error::other("invalid session"))?;
+pub(super) fn serve(id: SessionId) -> io::Result<()> {
     let session = Session {
-        name: name.into(),
+        id,
         told: Mutex::default(),
     };
     let server = Server::new(session, io::stdout());

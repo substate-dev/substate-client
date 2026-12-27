@@ -73,11 +73,15 @@ impl LiveObserver {
 
     /// Return one ready report or error, or None immediately when idle.
     pub fn poll(&mut self) -> io::Result<Option<WorkingSet>> {
-        match self.ready.read(&mut [0]) {
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
-            Err(e) => return Err(e),
-            Ok(0) => return Err(io::Error::other("observer closed")),
-            Ok(_) => {}
+        loop {
+            match self.ready.read(&mut [0]) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+                // A signal, or a computer that paused, is no news of the watch.
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+                Ok(0) => return Err(io::Error::other("observer closed")),
+                Ok(_) => break,
+            }
         }
         let (work, recovered, fingerprints) = self
             .updates

@@ -11,7 +11,7 @@ use substate_protocol::keys::Record;
 use substate_protocol::wire::Selector;
 
 pub(super) const LIMIT: usize = Selector::MAX_STATUSES;
-pub(super) const USAGE: &str = "usage: substate discover --check [--watch] [--session NAME] [--json] or substate discover [--bazel PATH] --bind NODE KEY [--bind NODE KEY ...] [--watch] [--session NAME] [--json]";
+pub(super) const USAGE: &str = "usage: substate discover --check [--watch] [--json] or substate discover [--bazel PATH] --bind NODE KEY [--bind NODE KEY ...] [--watch] [--session NAME] [--json]";
 
 struct Binding<'a> {
     node: &'a str,
@@ -21,7 +21,6 @@ struct Binding<'a> {
 
 struct Plan<'a> {
     bindings: Vec<Binding<'a>>,
-    name: Option<&'a str>,
     follow: bool,
 }
 
@@ -41,7 +40,6 @@ fn plan<'a>(report: &'a Report, args: &[&'a str]) -> io::Result<Plan<'a>> {
     };
     let mut nodes = BTreeMap::new();
     let mut keys = BTreeSet::new();
-    let mut name = None;
     let mut follow = false;
     while !args.is_empty() {
         match args {
@@ -66,18 +64,11 @@ fn plan<'a>(report: &'a Report, args: &[&'a str]) -> io::Result<Plan<'a>> {
                 follow = true;
                 args = rest;
             }
-            ["--session", session, rest @ ..]
-                if name.is_none() && !session.starts_with("--") && !session.is_empty() =>
-            {
-                name = Some(*session);
-                args = rest;
-            }
             _ => return Err(io::Error::other(USAGE)),
         }
     }
     Ok(Plan {
         bindings: nodes.into_values().collect(),
-        name,
         follow,
     })
 }
@@ -217,10 +208,7 @@ pub(super) fn run(root: &Path, report: &Report, args: &[&str], json: bool) -> io
     if plan.bindings.is_empty() {
         return emit(report, &[], &[], &mut None, json, &mut io::stdout().lock());
     }
-    let session = match plan.name {
-        Some(name) => name.to_owned(),
-        None => identity::default_session()?.0,
-    };
+    let session = identity::default_session()?.0;
     let reader = watch::Reader::open(&session)?;
     let stdout = io::stdout();
     let mut out = stdout.lock();

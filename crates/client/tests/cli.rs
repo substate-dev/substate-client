@@ -17,9 +17,11 @@ use worktrees::Repo;
 
 const ADVANCE: &str = "fixture advance";
 const STATUS: &str = "daemon status";
-const EXPIRY: &str = "watch --session expiry";
-const LOGIN: &str = "watch --session login";
-const BOTH: &str = "watch --session login --session expiry";
+// A fixture's session goes by the directory a command runs in, which a line
+// here says first.
+const EXPIRY: &str = "expiry: watch";
+const LOGIN: &str = "login: watch";
+const BOTH: &str = "watch --worktree login --worktree expiry";
 /// Far more than anything here takes, even on a busy machine.
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -117,20 +119,28 @@ impl Drop for Started {
 struct Run {
     home: PathBuf,
     parent: tempfile::TempDir,
+    /// A directory for each of the fixture's sessions.
+    actors: tempfile::TempDir,
 }
 
 impl Run {
     fn new() -> Self {
-        let parent = tempfile::tempdir().unwrap();
+        let [parent, actors] = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        for name in ["login", "billing", "expiry"] {
+            fs::create_dir(actors.path().join(name)).unwrap();
+        }
         Self {
             home: parent.path().join("home"),
             parent,
+            actors,
         }
     }
 
-    /// `substate` with the words of this line.
+    /// `substate` with the words of this line, run where it says.
     fn command(&self, line: &str) -> Command {
+        let (actor, line) = line.split_once(": ").unwrap_or(("", line));
         let mut cmd = Command::new(cli_path());
+        cmd.current_dir(self.actors.path().join(actor));
         cmd.env("HOME", self.parent.path())
             .env_remove("CODEX_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
@@ -152,6 +162,12 @@ impl Run {
 
     fn start(&self, line: &str) -> Started {
         Started::from(&mut self.command(line))
+    }
+
+    /// The directory the fixture's sessions are in, as a command shows it.
+    fn actors(&self) -> String {
+        let whole = fs::canonicalize(self.actors.path()).unwrap();
+        format!("{}/", whole.display())
     }
 
     #[track_caller]
@@ -266,7 +282,7 @@ impl Run {
 
     fn collision(&self) {
         for name in ["login", "billing", "expiry"] {
-            self.cli(&format!("start --session {name}"));
+            self.cli(&format!("{name}: start"));
             self.cli(ADVANCE);
         }
     }
@@ -327,7 +343,7 @@ fn overlapping() -> Run {
 /// A session with nothing to hear yet, and its listener.
 fn listening() -> (Run, Started) {
     let run = Run::new();
-    run.cli("start --session expiry");
+    run.cli("expiry: start");
     let watch = run.listener(EXPIRY, "waits=1");
     (run, watch)
 }
@@ -343,7 +359,7 @@ fn listening_for_both() -> (Run, Started) {
 #[test]
 fn concurrent_cold_starts_share_one_daemon() {
     let run = Run::new();
-    for start in [(); 12].map(|()| run.start("start --session login")) {
+    for start in [(); 12].map(|()| run.start("login: start")) {
         start.prints();
     }
     assert!(run.cli(STATUS).contains("active=1 waits=0 step=0"));
@@ -353,7 +369,7 @@ fn concurrent_cold_starts_share_one_daemon() {
 #[test]
 fn a_daemon_keeps_what_it_makes_private() {
     let run = Run::new();
-    run.cli("start --session login");
+    run.cli("login: start");
     let kind = run.socket().metadata().unwrap().file_type();
     assert_eq!(mode(&run.home), 0o700);
     assert_eq!(mode(&run.socket()), 0o600);
@@ -364,7 +380,7 @@ fn a_daemon_keeps_what_it_makes_private() {
 #[test]
 fn a_second_daemon_is_refused_and_leaves_the_first() {
     let run = Run::new();
-    run.cli("start --session login");
+    run.cli("login: start");
     let status = run.cli(STATUS);
     run.fails("--serve");
     assert_eq!(run.cli(STATUS), status);
@@ -373,7 +389,7 @@ fn a_second_daemon_is_refused_and_leaves_the_first() {
 #[test]
 fn a_stopped_daemon_leaves_no_socket() {
     let run = Run::new();
-    run.cli("start --session login");
+    run.cli("login: start");
     run.cli("daemon stop");
     assert_eq!(run.cli(STATUS), "stopped\n");
     assert!(!run.socket().exists());
@@ -382,7 +398,7 @@ fn a_stopped_daemon_leaves_no_socket() {
 #[test]
 fn disconnecting_before_sending_a_request_keeps_the_daemon_alive() {
     let run = Run::new();
-    run.cli("start --session login");
+    run.cli("login: start");
     let before = run.cli(STATUS);
     for _ in 0..16 {
         drop(UnixStream::connect(run.socket()).unwrap());
@@ -416,7 +432,7 @@ fn a_symlinked_home_is_refused() {
 fn a_file_in_the_sockets_place_is_kept() {
     let run = with_home(0o700);
     fs::write(run.socket(), "retain").unwrap();
-    run.fails("start --session login");
+    run.fails("login: start");
     assert_eq!(fs::read_to_string(run.socket()).unwrap(), "retain");
 }
 
@@ -461,7 +477,7 @@ struct Follow {
 
 impl Follow {
     fn new(run: &Run) -> Self {
-        let mut child = run.start("watch --follow --session login --session expiry");
+        let mut child = run.start("watch --follow --worktree login --worktree expiry");
         let (send, lines) = mpsc::channel();
         let stdout = BufReader::new(child.0.stdout.take().unwrap());
         std::thread::spawn(move || {
@@ -508,13 +524,17 @@ fn a_newer_listener_ends_a_followed_watch() {
 
 #[test]
 fn a_wake_for_one_of_several_sessions_says_which_and_how_to_rearm() {
-    let ended = overlapping().start(BOTH).finish();
+    let run = overlapping();
+    let ended = run.start(BOTH).finish();
     let (head, said) = ended.out.split_once('\n').unwrap();
-    let names = |session: &str| head.contains(&format!("session {session}"));
-    assert!(ended.ok && head.starts_with("For "), "{head}");
-    assert!(names("login") || names("expiry"), "{head}");
+    // From anywhere: the paths are whole.
+    let rearms = format!("--worktree {0}login --worktree {0}expiry", run.actors());
+    assert!(
+        ended.ok && ["For login:", "For expiry:"].contains(&head),
+        "{head}"
+    );
     assert!(said.contains("ahead of you in line"), "{said}");
-    assert!(ended.err.contains(&format!("substate {BOTH}")));
+    assert!(ended.err.contains(&rearms), "{}", ended.err);
 }
 
 #[test]
@@ -539,8 +559,10 @@ fn a_listener_for_several_sessions_keeps_those_no_newer_one_took() {
     // Had it stopped when login was taken, it would name login alone. The
     // two can take over in either order.
     let took = |names: &str| {
-        let says = format!("A newer listener now waits for {names}. Don't rearm this one.");
-        ended.err.contains(&says)
+        let line = ended.err.replace(&run.actors(), "");
+        line.contains(&format!(
+            "A newer listener now waits for {names}. Don't rearm this one."
+        ))
     };
     assert!(ended.ok);
     assert!(
@@ -555,8 +577,10 @@ fn a_newer_listener_takes_over_and_the_older_is_not_rearmed() {
     let (run, older) = listening();
     let _newer = run.start(EXPIRY);
     let Ended { ok, err, .. } = older.finish();
+    let err = err.replace(&run.actors(), "");
+    let says = "A newer listener now waits for expiry. Don't rearm this one.";
     assert!(ok && !err.contains("rearm it"), "{err}");
-    assert!(err.contains("A newer listener now waits for expiry. Don't rearm this one."));
+    assert!(err.contains(says), "{err}");
     run.until("waits=1");
 }
 
@@ -570,8 +594,9 @@ fn a_cancelled_listener_leaves_its_session_active() {
 #[test]
 fn ending_a_session_ends_its_listener_as_asked() {
     let (run, watch) = listening();
-    run.cli("end --session expiry");
+    run.cli("expiry: end");
     let Ended { ok, err, .. } = watch.finish();
+    let err = err.replace(&run.actors(), "");
     assert!(ok, "{err}");
     assert_eq!(err.trim_end(), "Ended: expiry. Don't rearm this one.");
     run.until("active=0 waits=0");
@@ -580,10 +605,11 @@ fn ending_a_session_ends_its_listener_as_asked() {
 #[test]
 fn ending_one_session_leaves_its_listener_waiting_for_the_others() {
     let (run, watch) = listening_for_both();
-    run.cli("end --session login");
+    run.cli("login: end");
     run.until("active=2 waits=1");
-    run.cli("end --session expiry");
+    run.cli("expiry: end");
     let Ended { ok, err, .. } = watch.finish();
+    let err = err.replace(&run.actors(), "");
     assert!(ok, "{err}");
     assert!(err.contains("Ended: login, expiry. Don't rearm"), "{err}");
 }
@@ -648,8 +674,8 @@ fn a_listener_waits_for_a_killed_daemon_to_go() {
 #[test]
 fn two_listeners_start_one_daemon_between_them() {
     let run = Run::new();
-    run.cli("start --session login");
-    run.cli("start --session expiry");
+    run.cli("login: start");
+    run.cli("expiry: start");
     let mut watches = [LOGIN, EXPIRY].map(|watch| run.start(watch));
     run.until("waits=2");
     let killed = run.kill_daemon();
@@ -661,9 +687,9 @@ fn two_listeners_start_one_daemon_between_them() {
 /// Listeners of both kinds, and the command of each.
 fn both_kinds() -> (Run, [(&'static str, Started); 2]) {
     let run = Run::new();
-    run.cli("start --session login");
-    run.cli("start --session expiry");
-    let kinds = [EXPIRY, "watch --follow --session login"];
+    run.cli("login: start");
+    run.cli("expiry: start");
+    let kinds = [EXPIRY, "login: watch --follow"];
     let watches = kinds.map(|line| (line, run.start(line)));
     run.until("waits=2");
     (run, watches)
@@ -682,6 +708,7 @@ fn a_stop_ends_every_listener_and_says_how_to_listen_again() {
     let (run, watches) = both_kinds();
     run.cli("daemon stop");
     for (line, watch) in watches {
+        let (_, line) = line.split_once(": ").unwrap();
         let says = format!("the daemon was stopped. Listen again with: substate {line}");
         let said = watch.fails();
         assert!(said.contains(&says), "{said}");
@@ -693,7 +720,7 @@ fn a_stop_ends_every_listener_and_says_how_to_listen_again() {
 fn the_next_daemon_clears_the_stop() {
     let (run, _watch) = listening();
     run.cli("daemon stop");
-    run.cli("start --session expiry");
+    run.cli("expiry: start");
     assert!(!run.home.join("stopped").exists());
 }
 
@@ -723,8 +750,9 @@ fn wait_cancels_when_its_caller_exits() {
     let run = Run::new();
     let mut caller = Command::new("sh");
     caller
-        .args(["-c", r#""$1" watch --session login & read -r line"#, "sh"])
+        .args(["-c", r#""$1" watch & read -r line"#, "sh"])
         .arg(cli_path())
+        .current_dir(run.actors.path().join("login"))
         .env("SUBSTATE_FIXTURE", "login")
         .env("SUBSTATE_HOME", &run.home)
         .stdin(Stdio::piped())
@@ -831,7 +859,7 @@ impl Codex {
 
     /// The read the agent runs on a reminder.
     fn reading(&self) -> Started {
-        Started::from(&mut self.in_thread("watch --now --session expiry"))
+        Started::from(&mut self.in_thread("expiry: watch --now"))
     }
 
     #[track_caller]
@@ -888,7 +916,7 @@ impl Codex {
         assert_eq!(poll(&mut fds, Some(&timeout)).unwrap(), 1);
         let mut message = String::new();
         BufReader::new(err).read_line(&mut message).unwrap();
-        assert!(message.contains("substate watch --now --session expiry"));
+        assert!(message.contains("substate watch --now"));
         assert!(!message.contains("thread/queue"));
         assert!(!self.home.join("codex-test-thread").exists());
         assert_eq!(self.count(Event::Acknowledged), 0);
@@ -899,7 +927,7 @@ impl Codex {
 /// A thread with nothing to hear yet, and its listener.
 fn idle() -> (Codex, Started) {
     let run = Run::new();
-    run.cli("start --session expiry");
+    run.cli("expiry: start");
     let codex = Codex::new(run);
     let watch = codex.waiting("waits=1");
     (codex, watch)
@@ -977,7 +1005,7 @@ fn a_rearmed_watch_reminds_the_thread_again() {
 fn a_terminal_and_codex_follow_restarts_without_duplicate_delivery() {
     let (codex, desktop) = idle();
     // Only the listener of a session that was started follows a restart.
-    codex.cli("start --session login");
+    codex.cli("login: start");
     let _terminal = codex.listener(LOGIN, "active=2 waits=2");
     codex.restarts_twice("active=2 waits=2");
     codex.collision();
@@ -1008,7 +1036,7 @@ fn advice_unread_at_a_restart_waits_for_the_busy_turn_to_end() {
 #[test]
 fn ending_an_idle_watch_exits_without_a_reminder() {
     let (codex, watch) = idle();
-    codex.cli("end --session expiry");
+    codex.cli("expiry: end");
     assert_eq!(watch.prints(), "");
     assert_eq!(codex.reminders(), 0);
     codex.until("active=0 waits=0");
@@ -1017,14 +1045,14 @@ fn ending_an_idle_watch_exits_without_a_reminder() {
 #[test]
 fn ending_a_session_ends_a_watch_that_codex_never_answers() {
     let (codex, watch) = asked("silent");
-    codex.cli("end --session expiry");
+    codex.cli("expiry: end");
     assert_eq!(watch.prints(), "");
 }
 
 #[test]
 fn ended_session_ignores_queued_reminders_and_rearming() {
     let codex = reminded();
-    codex.cli("end --session expiry");
+    codex.cli("expiry: end");
     let after = [codex.reading(), codex.watch()].map(Started::prints);
     assert_eq!(after, ["", ""]);
     assert!(codex.cli(STATUS).contains("active=2 waits=0"));
@@ -1041,7 +1069,7 @@ fn a_busy_thread_is_asked_again_only_on_its_own_events() {
     fs::write(other, "other").unwrap();
     // More advice and retirement both reach the daemon meanwhile.
     codex.cli(ADVANCE);
-    codex.cli("end --session expiry");
+    codex.cli("expiry: end");
     watch.prints();
     assert_eq!(
         (codex.wrote("probes").as_str(), codex.reminders()),
@@ -1112,7 +1140,7 @@ fn repeated_queue_rejections_keep_one_watcher_until_retirement() {
     let (codex, mut watch) = unloaded();
     let _writer = codex.next_turn();
     codex.rejects(&mut watch);
-    codex.cli("end --session expiry");
+    codex.cli("expiry: end");
     watch.prints();
     assert_eq!(codex.wrote("servers"), "init\n");
     assert_eq!(codex.reminders(), 0);
@@ -1131,7 +1159,7 @@ fn uncertain() -> (Codex, String) {
 #[test]
 fn an_uncertain_queue_failure_says_how_to_read_and_nothing_private() {
     let (codex, said) = uncertain();
-    assert!(said.contains("substate watch --now --session expiry"));
+    assert!(said.contains("substate watch --now"));
     assert!(!said.contains("private"), "{said}");
     assert!(codex.diagnostics().contains(&Event::QueueFailed));
     assert!(!codex.home.join("codex-test-thread").exists());
@@ -1146,7 +1174,7 @@ fn an_uncertain_queue_failure_leaves_advice_for_an_explicit_read() {
 #[test]
 fn a_failed_codex_read_keeps_the_reminder_and_counts_only_the_retry() {
     let codex = reminded();
-    let mut broken = codex.in_thread("watch --now --session expiry");
+    let mut broken = codex.in_thread("expiry: watch --now");
     Started::from(broken.env("SUBSTATE_FIXTURE", "invalid")).fails();
     let before = codex.count(Event::Consumed);
     assert!(codex.read().contains("ahead of you in line"));
@@ -1161,14 +1189,14 @@ fn rearming_while_a_reminder_is_unread_queues_no_other() {
     }
     let queued = codex.wrote("queue");
     assert_eq!(codex.reminders(), 1);
-    assert!(queued.contains("substate watch --now --session expiry"));
+    assert!(queued.contains("substate watch --now"));
     assert!(!queued.contains("session.ts"));
 }
 
 #[test]
 fn a_read_outside_the_thread_keeps_the_reminder_until_one_in_it() {
     let codex = reminded();
-    let outside = codex.cli("watch --now --session expiry");
+    let outside = codex.cli("expiry: watch --now");
     codex.watch().prints();
     assert!(outside.contains("ahead of you in line"));
     assert_eq!(codex.reminders(), 1);
@@ -1263,11 +1291,11 @@ fn a_watch_takes_keys_and_prefixes() {
 #[test]
 fn a_watch_refuses_bad_patterns_and_wait_is_no_longer_a_command() {
     all_fail(&[
-        "wait --session login",
-        "wait test/login --session login --json",
-        "watch test/ --session login --json",
-        "watch test/**/x --session login --json",
-        "watch test// --session login",
+        "login: wait",
+        "login: wait test/login --json",
+        "login: watch test/ --json",
+        "login: watch test/**/x --json",
+        "login: watch test//",
     ]);
 }
 
@@ -1291,7 +1319,7 @@ fn flags_fail(line: &str, all: &[&[&str]]) {
 fn set_commit_rejects_bad_ids_and_duplicates_before_daemon_start() {
     let (id, long) = ("a".repeat(40), "f".repeat(65));
     flags_fail(
-        "set build/linux staged --session login",
+        "login: set build/linux staged",
         &[
             &["--commit"],
             &["--commit", ""],
@@ -1314,21 +1342,16 @@ fn reservation_commands_are_gone() {
     );
     all_fail(
         &gone
-            .map(|verb| format!("{verb} sim --session login"))
+            .map(|verb| format!("login: {verb} sim"))
             .each_ref()
             .map(String::as_str),
     );
 }
 
 #[test]
-fn read_requires_a_session_and_one_key() {
-    all_fail(&[
-        "read",
-        "read --session login",
-        "read a b --session login",
-        "keys a b --session login",
-    ]);
-    flags_fail("read --session login", &[&["bad\nkey"]]);
+fn read_requires_one_key() {
+    all_fail(&["read", "login: read a b", "login: keys a b"]);
+    flags_fail("login: read", &[&["bad\nkey"]]);
 }
 
 const LOCAL: &str = "login --local 8443 --cert missing.pem";
@@ -1386,12 +1409,26 @@ fn login_never_uses_or_shows_what_a_home_already_holds() {
 }
 
 #[test]
-fn first_start_without_credentials_points_to_login_and_leaves_no_daemon() {
+fn a_start_outside_a_repository_leaves_no_daemon() {
     let run = Run::new();
-    let said = fails_in(run.user(), &mut run.plain("start --session first"));
+    let said = fails_in(run.user(), &mut run.plain("start"));
     let left = ["daemon.sock", "live.json", "paired.json"];
-    assert!(said.contains("substate login"), "{said}");
+    assert!(said.contains("Git worktree"), "{said}");
     assert!(none_exist(&run.default_home(), &left));
+}
+
+#[test]
+fn naming_a_session_says_what_to_do_instead() {
+    let run = Run::new();
+    for line in [
+        "login: start --session a",
+        "login: watch --session a --session b",
+    ] {
+        let said = run.fails(line);
+        assert!(said.contains("in the session's worktree"), "{said}");
+        assert!(said.contains("substate watch --worktree PATH"), "{said}");
+    }
+    assert!(!run.home.exists());
 }
 
 #[test]
@@ -1400,7 +1437,7 @@ fn explicit_home_overrides_the_default_without_touching_a_neighbour() {
     let keep = run.default_home().join("keep");
     fs::create_dir(run.default_home()).unwrap();
     fs::write(&keep, "unchanged").unwrap();
-    run.cli("start --session login");
+    run.cli("login: start");
     assert_eq!(fs::read_dir(run.default_home()).unwrap().count(), 1);
     assert_eq!(fs::read_to_string(keep).unwrap(), "unchanged");
     assert!(run.socket().exists());
@@ -1624,11 +1661,11 @@ fn start_takes_optional_personal_labels() {
 #[test]
 fn start_rejects_bad_labels_before_a_daemon_starts() {
     flags_fail(
-        "start --session login",
+        "login: start",
         &[
             &["--title"],
             &["--title", "first", "--title", "second"],
-            &["--session", "billing"],
+            &["--session", "login"],
             &["--title", "x\ny"],
             &["--title", "  "],
             &["--repository-name", "https://example.test/x/y"],
@@ -1642,11 +1679,10 @@ fn start_rejects_bad_labels_before_a_daemon_starts() {
 #[test]
 fn labels_go_in_any_order_are_cleared_and_stay_out_of_diagnostics() {
     let run = Run::new();
-    let start = |flags: &[&str]| Started::from(run.command("start").args(flags)).prints();
-    let session = ["--session", "login"];
+    let start = |flags: &[&str]| Started::from(run.command("login: start").args(flags)).prints();
     let named = ["--repository-name", "owner/project"];
-    start(&[&["--title", "Fix login 🔑"], &session[..], &named].concat());
-    start(&[&["--repository-name", "", "--title", ""], &session[..]].concat());
+    start(&[&["--title", "Fix login 🔑"][..], &named].concat());
+    start(&["--repository-name", "", "--title", ""]);
     assert!(run.cli(STATUS).contains("active=1"));
     assert!(!run.cli("daemon diagnostics").contains("Fix login"));
 }
@@ -1655,6 +1691,7 @@ fn labels_go_in_any_order_are_cleared_and_stay_out_of_diagnostics() {
 /// arrive on: the separate completion frame can be inspected even when
 /// the real command contains private labels.
 struct Fake {
+    repo: Repo,
     home: tempfile::TempDir,
     socket: UnixListener,
     usage: UnixDatagram,
@@ -1668,46 +1705,57 @@ impl Fake {
         socket.set_nonblocking(true).unwrap();
         let usage = UnixDatagram::bind(home.path().join("usage.sock")).unwrap();
         usage.set_nonblocking(true).unwrap();
-        Self {
+        let fake = Self {
+            repo: Repo::new(),
             home,
             socket,
             usage,
-        }
+        };
+        grant(fake.home.path(), &fake.repo);
+        assert!(Started::from(&mut fake.command("track")).finish().ok);
+        fake
     }
 
     fn command(&self, verb: &str) -> Command {
         let mut cmd = Command::new(cli_path());
-        // Cargo runs tests in a Git checkout, where start asks before it
-        // connects.
-        cmd.current_dir(self.home.path())
+        cmd.current_dir(&self.repo.main)
             .env_clear()
             .env("SUBSTATE_HOME", self.home.path())
-            .args([verb, "--session", "private"])
+            .arg(verb)
             .stderr(Stdio::piped());
         cmd
     }
 
-    /// Answers the one request a command makes, and gives that back.
+    /// Answers the session request a command makes, and gives that back. What
+    /// else it asks, before or after, it can do without.
     #[track_caller]
     fn answers(&self, command: &mut Command, success: bool) -> Value {
-        let child = Started::from(command);
-        let mut accepted = None;
-        eventually(|| {
-            accepted = self.socket.accept().ok();
-            accepted.as_ref().map(|_| ()).ok_or("never asked".into())
-        });
-        let (mut stream, _) = accepted.unwrap();
-        stream.set_nonblocking(false).unwrap();
-        let mut frame = String::new();
-        BufReader::new(&mut stream).read_line(&mut frame).unwrap();
-        let reply = if success {
-            json!("Done")
-        } else {
-            json!({"Error":"private message"})
-        };
-        writeln!(stream, "{reply}").unwrap();
+        let mut child = Started::from(command);
+        let (deadline, mut sent) = (Instant::now() + LIMIT, Value::Null);
+        while child.runs() {
+            assert!(Instant::now() < deadline, "CLI timed out");
+            let Ok((mut stream, _)) = self.socket.accept() else {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            let mut frame = String::new();
+            BufReader::new(&mut stream).read_line(&mut frame).unwrap();
+            let mut frame: Value = serde_json::from_str(&frame).unwrap();
+            let asked = frame["Session"].take();
+            let reply = if success && !asked.is_null() {
+                json!("Done")
+            } else {
+                json!({"Error":"private message"})
+            };
+            writeln!(stream, "{reply}").unwrap();
+            if !asked.is_null() {
+                assert!(sent.is_null(), "asked twice");
+                sent = asked;
+            }
+        }
         assert_eq!(child.finish().ok, success);
-        serde_json::from_str::<Value>(&frame).unwrap()["Session"].take()
+        sent
     }
 
     /// The next count a command sent, if any did.
@@ -1776,14 +1824,11 @@ fn a_session_says_that_it_needs_its_person() {
 
 /// The count a start sends, and that it sends no other.
 fn start_counted(fake: &Fake, success: bool) -> Value {
-    // With a line of its own, start asks for no old one after.
     let mut start = fake.command("start");
     start.args(["--title", "secret", "--doing", "secret"]);
     fake.answers(&mut start, success);
     let sent = fake.counted().unwrap();
     assert_eq!(fake.counted(), None);
-    let again = fake.socket.accept().unwrap_err();
-    assert_eq!(again.kind(), ErrorKind::WouldBlock);
     sent
 }
 
@@ -1852,12 +1897,12 @@ impl Doing {
     }
 
     fn says(&self, line: &str) {
-        self.cli("start --session fix", &["--doing", line]);
+        self.cli("start", &["--doing", line]);
     }
 
     /// What the next command says of an old line.
     fn told(&self) -> Option<String> {
-        let said = self.cli("keys --session fix", &[]);
+        let said = self.cli("keys", &[]);
         let mut lines = said.lines().map(str::to_owned);
         lines.find(|line| line.contains("You said"))
     }

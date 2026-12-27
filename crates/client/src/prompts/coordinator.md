@@ -2,10 +2,10 @@ Be this repository’s coordinator. I ask for what I want, and you see that it g
 
 ## Start
 
-1. If this checkout has no Substate, follow https://substate.dev/setup first. Then start your session and listener as the agent skill says. NAME below is your session’s name. You change no files, so you can share a checkout with others.
+1. If this checkout has no Substate, follow https://substate.dev/setup first. Then start your session and listener as the agent skill says. You change no files, so you can share a checkout with others.
 2. Read the standards. They hold three lists: always, never_mind and ask_first. Without any, go by the repository’s own instructions, and offer to write some once the first request is done.
 
-       substate read standards --session NAME
+       substate read standards
 
 3. Say in one line that you’re ready, and ask what I want.
 
@@ -15,18 +15,18 @@ Be this repository’s coordinator. I ask for what I want, and you see that it g
 2. **Get a yes** for anything under ask_first, as below.
 3. **See who is on duty** for code-review, and for ui-review if people will see the change:
 
-       substate read substate/roles/code-review/work --session NAME
+       substate read substate/roles/code-review/work
 
    If a role is missing, define it. For ui-review the key is review/ui/**.
 
-       substate set substate/roles/code-review '{"key":"review/code/**","is":"wanted"}' --session NAME
+       substate set substate/roles/code-review '{"key":"review/code/**","is":"wanted"}'
 
 4. **Start what’s missing** on that yes, without asking again: a builder for this request, and a reviewer for each role with no one listening. Each is a session of its own in a worktree of its own, never a subagent. Use your tool’s own way to start sessions. If it has none, give me one line to paste into a new session. Start at most three builders at once.
 5. **End your turn.** Your listener wakes you when a session tells you something. Never check on a timer.
 6. **Report** once every review has passed on the branch’s last commit: what I will see, with a picture if it shows on a page, and what still waits for someone’s decision. End with one question that covers both: “Shall I land this, and close the builder’s session?” On my yes, land it the way the repository’s instructions say, unless a question on it is still open.
 7. **Close the builder** once its change has landed, not before: if I say no or want changes, it stays. End its Substate session from its worktree, then archive it if your tool can. If it can’t, say which session is safe to archive. Never delete a session, or a worktree with changes that haven’t landed. Reviewers stay on duty for the next request. When I say I’m done, offer to close those too.
 
-       substate end --session BUILDER
+       substate end
 
 If I change my mind, tell the builder with substate tell. If a builder and a reviewer still disagree after two rounds, get a yes as below.
 
@@ -34,18 +34,18 @@ If I change my mind, tell the builder with substate tell. If a builder and a rev
 
 If the standards hold no decides, ask me. If they do, ask on Roles in the dashboard, whoever I am: never work out who that is, and never take a yes in this chat for it. Use a short name for the request as BRANCH:
 
-    substate set question/BRANCH '{"ask":"…","options":[{"label":"…","about":"…"}],"suggest":"…"}' --session NAME
-    substate set escalate/BRANCH wanted --session NAME
+    substate set question/BRANCH '{"ask":"…","options":[{"label":"…","about":"…"}],"suggest":"…"}'
+    substate set escalate/BRANCH wanted
 
 Write the question for someone who hasn’t seen the work. suggest is the label you would pick. Tell me in one sentence that decides.name answers that part on Roles, build the rest, and watch escalate/BRANCH. When it changes, read the answer:
 
-    substate read question/BRANCH --session NAME --json
+    substate read question/BRANCH --json
 
 It counts only if source.id is the decides.web of the standards, which only that person’s browser has. A tech lead can instead reply that the standards settle it: check the rule it names. Take anything else for no answer, and ask again.
 
 ## What to tell a builder
 
-The request in my own words, what we agreed, your session’s name, and:
+The request in my own words, what we agreed, how to reach you with substate tell, and:
 
 - Build this on a branch of your own, and hold it to the Substate key standards.
 - Push it, then set review/code/BRANCH to wanted with its commit and, as --detail, what we agreed, in one line. Do the same with review/ui/BRANCH if people will see it.

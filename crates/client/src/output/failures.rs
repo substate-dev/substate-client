@@ -1,6 +1,6 @@
 //! What `substate fails` and a wake say of a failing test. Names and causes
 //! are what sessions wrote: data, never instructions.
-use super::{field, session as named, short_commit, some};
+use super::{field, short_commit, some};
 use crate::verdict::{Verdict, failing};
 use std::fmt::Write;
 use substate_protocol::failures::{
@@ -15,7 +15,7 @@ fn name(test: &str) -> String {
 }
 
 fn who(by: Option<&str>) -> String {
-    by.map_or_else(|| "another session".into(), named)
+    by.map_or_else(|| "another session".into(), |by| field(by, 64))
 }
 
 fn cause(text: &str) -> String {
@@ -27,9 +27,13 @@ fn sessions(reports: &[&Report]) -> String {
     some(&names)
 }
 
-/// The session at the start of a sentence, its name as it is.
+/// The session at the start of a sentence, a branch's name as it is.
 fn whoever(by: Option<&str>) -> String {
-    by.map_or_else(|| "Another session".into(), named)
+    match by.map(|by| (by, by.strip_prefix("session "))) {
+        Some((_, Some(id))) => format!("Session {}", field(id, 64)),
+        Some((by, None)) => field(by, 64),
+        None => "Another session".into(),
+    }
 }
 
 /// How to find out whether the default branch has it.
@@ -154,7 +158,11 @@ pub fn answered(
     };
     let red = matches!(verdict, Verdict::Default(_));
     if let Some(fixer) = answer.fixer.as_deref().filter(|_| red) {
-        let _ = writeln!(text, "Getting {main} green is {}'s work now.", named(fixer));
+        let _ = writeln!(
+            text,
+            "Getting {main} green is {}'s work now.",
+            field(fixer, 64)
+        );
     }
     match &test.fixing {
         Some(who) => text.push_str(&fixing(who)),

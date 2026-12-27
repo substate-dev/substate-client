@@ -24,7 +24,7 @@ pub use tally::Tally;
 #[derive(Clone, Default)]
 pub struct Coordinator {
     sessions: BTreeMap<SessionId, Files>,
-    // Names the leader in yield advice. Sessions that report none stay unnamed.
+    // Names the other session in advice, as its key does.
     names: BTreeMap<SessionId, String>,
     // Each session's branch, which advice names before the session.
     branches: BTreeMap<SessionId, String>,
@@ -72,6 +72,11 @@ struct File {
     /// to push it keeps that place while it rebases, until its work leaves
     /// the path; a pushed branch still goes ahead of it.
     queued: Option<Queued>,
+    /// Whether the session was woken because its lines here met another's
+    /// before either had a place in line. Once is enough for as long as it
+    /// changes the file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    met: bool,
     /// The session's commits beyond its base. Saved once for the session,
     /// as is what it dropped.
     #[serde(skip)]
@@ -201,6 +206,14 @@ impl File {
             _ => Encounter::Note,
         }
     }
+
+    /// The lines two sessions both change while neither has a place in line,
+    /// and whether this one came to some of them last.
+    fn crossing(&self, peer: &Self) -> (Vec<Lines>, bool) {
+        self.comparable(peer)
+            .filter(|_| self.encounter(peer) == Encounter::Note)
+            .map_or_else(Default::default, |(ours, theirs)| ours.crossing(theirs))
+    }
 }
 
 fn is_lockfile(path: &str) -> bool {
@@ -264,12 +277,8 @@ impl Coordinator {
         position: u64,
         mut work: WorkingSet,
     ) -> Vec<(SessionId, Signal)> {
-        match work.session_name.as_deref() {
-            Some(name) => self
-                .names
-                .insert(session.clone(), keys::sessions::word(name)),
-            None => self.names.remove(session),
-        };
+        let handle = keys::sessions::word(&work.handle(session));
+        self.names.insert(session.clone(), handle);
         match work.branch.take() {
             Some(branch) => self.branches.insert(session.clone(), branch),
             None => self.branches.remove(session),
@@ -344,6 +353,7 @@ impl Coordinator {
                     since: was.map_or(position, |file| file.since),
                     pushed,
                     queued,
+                    met: was.is_some_and(|file| file.met),
                     stack: stack.clone(),
                     former: former.clone(),
                     checkout: checkout.clone(),
@@ -440,6 +450,7 @@ impl Coordinator {
         let mut next = next;
         let mut events = Vec::new();
         let mut held = Vec::new();
+        let mut met = Vec::new();
         let mut changed = Vec::new();
         let waited = self.held.clone();
         for path in prior.keys().chain(next.keys()).collect::<BTreeSet<_>>() {
@@ -453,6 +464,9 @@ impl Coordinator {
             self.tally.meet(self.sessions.values(), path, old, new);
             for (to, decisions) in self.decisions(session, path, old, new) {
                 let key = (to.clone(), path.clone());
+                if decisions.iter().any(|(.., lead)| lead.early) {
+                    met.push(key.clone());
+                }
                 let leaders: BTreeSet<SessionId> = decisions
                     .iter()
                     .filter(|(advice, ..)| *advice == Advice::Yield)
@@ -470,6 +484,16 @@ impl Coordinator {
                     events.push((to.clone(), signal));
                 }
                 held.push((key, leaders));
+            }
+        }
+        for (to, path) in met {
+            let files = if to == *session {
+                Some(&mut next)
+            } else {
+                self.sessions.get_mut(&to)
+            };
+            if let Some(file) = files.and_then(|files| files.get_mut(&path)) {
+                file.met = true;
             }
         }
         for (key, leaders) in held {
@@ -668,12 +692,16 @@ impl Coordinator {
                         advice: Advice::Resume,
                         path: path.to_owned(),
                         lines,
+                        early: false,
                         other: None,
                         branch: None,
                         repeat: false,
                         rebase: false,
                         pushed: false,
                         waiting: false,
+                        title: None,
+                        shared: false,
+                        issue: None,
                         build_on: None,
                     };
                     (to.clone(), signal)
@@ -702,10 +730,10 @@ struct Change<'a> {
     peers: Vec<(&'a SessionId, &'a File)>,
 }
 
-// The other session: on yields the leader, on path-wide advice the peer.
+// The other session: on yields the leader, on notes and path-wide advice the peer.
 type Entries<'a> = Vec<(Advice, Option<Lines>, Option<&'a SessionId>, Lead)>;
 
-/// What a yield says of the leader's branch.
+/// What a yield says of the leader's branch, or a note of when it comes.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Lead {
     /// The recipient built on it and it has changed: rebase onto it.
@@ -714,6 +742,9 @@ struct Lead {
     pushed: bool,
     /// It was pushed just now, which wakes a session already waiting for it.
     news: bool,
+    /// Two sessions' lines met before either has a place in line, and the
+    /// recipient came second: it wakes.
+    early: bool,
 }
 type Decisions<'a> = BTreeMap<&'a SessionId, Entries<'a>>;
 
@@ -743,12 +774,16 @@ fn on_path<'a>(
                 advice,
                 path: path.into(),
                 lines,
+                early: lead.early,
                 other: other.and_then(|id| names.get(id)).cloned(),
                 branch: other.and_then(|id| branches.get(id)).cloned(),
                 repeat: quiet && other.is_some_and(|id| held.is_some_and(|held| held.contains(id))),
                 rebase: lead.rebase,
                 pushed: lead.pushed,
                 waiting: quiet && waits,
+                title: None,
+                shared: false,
+                issue: None,
                 build_on: None,
             }
         })
@@ -788,23 +823,8 @@ impl<'a> Change<'a> {
             };
             let (before, after) = (encounter(self.old), encounter(self.new));
             whole |= before == Some(Encounter::Whole) || after == Some(Encounter::Whole);
-            // Only a new encounter is noted. On clearance the range decision
-            // below supersedes a same-file note, and a session that waited
-            // on a whole file keeps its place.
-            if after != Some(Encounter::Note) || before.is_some() {
-                continue;
-            }
-            for to in [self.session, id] {
-                // Name the session on the other side: the first one, as
-                // path-wide advice is one line however many there are.
-                let other = if to == self.session { id } else { self.session };
-                let entries = decisions.entry(to).or_default();
-                if !entries
-                    .iter()
-                    .any(|&(a, lines, ..)| a == Advice::Note && lines.is_none())
-                {
-                    entries.push((Advice::Note, None, Some(other), Lead::default()));
-                }
+            if after == Some(Encounter::Note) {
+                self.note(id, peer, before, &mut decisions);
             }
         }
         if whole {
@@ -818,7 +838,62 @@ impl<'a> Change<'a> {
             self.order(base, &peers, &warned, &mut decisions);
         }
         self.hold_whole(&mut decisions);
+        // One told to wait on the file wakes for that.
+        for entries in decisions.values_mut() {
+            if entries.iter().any(|&(advice, ..)| advice == Advice::Yield) {
+                for (.., lead) in entries {
+                    lead.early = false;
+                }
+            }
+        }
         decisions
+    }
+
+    /// Tell two sessions that neither has a place in line where they meet:
+    /// once when both first change the file, and again when they first change
+    /// the same lines, naming those. That wakes the one that came to them
+    /// second, unless meeting someone here already did. On clearance the
+    /// range decision supersedes a note, and a session that waited on a
+    /// whole file keeps its place.
+    fn note(
+        &self,
+        id: &'a SessionId,
+        peer: &'a File,
+        before: Option<Encounter>,
+        decisions: &mut Decisions<'a>,
+    ) {
+        let Some(new) = self.new else { return };
+        let (lines, second) = new.crossing(peer);
+        let crossed = match before {
+            None => false,
+            Some(Encounter::Note) => self.old.is_some_and(|old| !old.crossing(peer).0.is_empty()),
+            // They know of each other from when one was ahead.
+            Some(_) => true,
+        };
+        let met = if second { new.met } else { peer.met };
+        let early = !lines.is_empty() && !crossed && !met;
+        if before.is_some() && !early {
+            return;
+        }
+        for (to, other, wakes) in [
+            (self.session, id, early && second),
+            (id, self.session, early && !second),
+        ] {
+            let entries = decisions.entry(to).or_default();
+            let lead = Lead {
+                early: wakes,
+                ..Lead::default()
+            };
+            let on_lines = lines
+                .iter()
+                .map(|&run| (Advice::Note, Some(run), Some(other), lead));
+            // Naming no lines, it is one line however many others there are:
+            // it names the first.
+            if lines.is_empty() && !entries.iter().any(|&(advice, ..)| advice == Advice::Note) {
+                entries.push((Advice::Note, None, Some(other), lead));
+            }
+            entries.extend(on_lines);
+        }
     }
 }
 

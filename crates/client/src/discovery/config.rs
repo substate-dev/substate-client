@@ -1,6 +1,6 @@
 //! Discovery and review stay offline. Preview reads live state. Publishing only stages a proposal.
 use super::{review, scan, sources};
-use crate::watch;
+use crate::{identity, watch};
 use std::collections::BTreeSet;
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -58,20 +58,18 @@ fn input() -> io::Result<review::Plan> {
 }
 
 pub(super) fn run(root: &Path, args: &[&str], json: bool) -> io::Result<()> {
-    if let ["--publish", "--if-version", version, "--session", name] = args {
-        if !json || name.is_empty() || name.starts_with('-') {
-            return Err(io::Error::other("expected --session NAME --json"));
+    if let ["--publish", "--if-version", version] = args {
+        if !json {
+            return Err(io::Error::other("expected --json"));
         }
-        return publish(root, name, version);
+        return publish(root, version);
     }
     let session = match args {
         ["--propose" | "--review"] => None,
-        ["--preview", "--session", name] if !name.is_empty() && !name.starts_with('-') => {
-            Some(*name)
-        }
+        ["--preview"] => Some(identity::default_session()?.0),
         _ => {
             return Err(io::Error::other(
-                "usage: substate discover (--propose | --review | --preview --session NAME) [--json] or substate discover --publish --if-version N --session NAME --json",
+                "usage: substate discover (--propose | --review | --preview) [--json] or substate discover --publish --if-version N --json",
             ));
         }
     };
@@ -87,7 +85,7 @@ pub(super) fn run(root: &Path, args: &[&str], json: bool) -> io::Result<()> {
     }
     let mut states = std::collections::BTreeMap::new();
     if let Some(name) = session {
-        let reader = watch::Reader::open(name)?;
+        let reader = watch::Reader::open(&name)?;
         for report in &plan.reports {
             states.insert(
                 &report.key,
@@ -114,7 +112,7 @@ pub(super) fn run(root: &Path, args: &[&str], json: bool) -> io::Result<()> {
     render(&mut out, &plan, &states, candidates.len())
 }
 
-fn publish(root: &Path, name: &str, version: &str) -> io::Result<()> {
+fn publish(root: &Path, version: &str) -> io::Result<()> {
     let if_version = version
         .parse()
         .map_err(|_| io::Error::other("invalid proposal version"))?;
@@ -134,7 +132,7 @@ fn publish(root: &Path, name: &str, version: &str) -> io::Result<()> {
     if scan::head(root).as_ref() != Some(&revision) {
         return Err(io::Error::other("HEAD changed. Run discovery again"));
     }
-    watch::write(PROPOSAL_KEY, operation, name)
+    watch::write(PROPOSAL_KEY, operation, &identity::default_session()?.0)
 }
 
 fn render(

@@ -113,9 +113,9 @@ pub(super) fn line(said: Option<Line>) -> io::Result<Option<Line>> {
 }
 
 /// What a command says of a line that the session has moved on from.
-pub(super) fn old(name: &str, line: &str) -> String {
+pub(super) fn old(line: &str) -> String {
     format!(
-        "You said \"{line}\" before your last wake or branch. Say what you do now: substate start --session {name} --doing \"…\""
+        "You said \"{line}\" before your last wake or branch. Say what you do now: substate start --doing \"…\""
     )
 }
 

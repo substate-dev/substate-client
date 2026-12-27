@@ -9,6 +9,7 @@ pub mod diagnostics;
 pub mod failures;
 pub mod github;
 pub mod groups;
+pub mod issues;
 pub mod keys;
 pub mod pairing;
 pub mod roles;
@@ -35,6 +36,18 @@ id!(
     SessionId,
     ReportId
 );
+
+/// How much of a session's ID its key and a person's screen show.
+pub const SHORT_ID: usize = 8;
+
+impl SessionId {
+    /// The start of an ID made at random; any other ID whole.
+    #[must_use]
+    pub fn short(&self) -> &str {
+        let random = self.0.len() == 32 && self.0.bytes().all(|c| c.is_ascii_hexdigit());
+        if random { &self.0[..SHORT_ID] } else { &self.0 }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -91,13 +104,17 @@ pub struct WorkingSet {
     pub repository_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_title: Option<String>,
-    /// The name the session was started with on its machine, so the
-    /// dashboard can write a command ready to run. Never an identity.
+    /// The name an older client's session was started with. A client since
+    /// 0.1.25 sends none: others know a session by its branch and title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
     /// Personal presentation only, as the title is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<Doing>,
+    /// The issue the session said it works on, such as `ENG-42`. Without one,
+    /// its branch's name can say: see `issues::of`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
     #[serde(
         default,
         deserialize_with = "known",
@@ -232,6 +249,30 @@ pub struct Rebased {
 }
 
 impl WorkingSet {
+    /// What the session's keys and `substate tell` call it, which stays as it
+    /// is when the branch changes: an older client's name, or the start of its ID.
+    #[must_use]
+    pub fn handle(&self, id: &SessionId) -> String {
+        self.session_name.as_deref().unwrap_or(id.short()).into()
+    }
+
+    /// What others read of whose work it is, where one word must do: its
+    /// branch, unless an older client named it. The default branch says nothing
+    /// of whose it is, so there it goes by its ID, as without a branch.
+    #[must_use]
+    pub fn called(&self, id: &SessionId) -> String {
+        let branch = self.branch.as_ref().filter(|_| !self.on_default());
+        let name = self.session_name.as_ref().or(branch);
+        name.cloned()
+            .unwrap_or_else(|| format!("session {}", id.short()))
+    }
+
+    /// Whether it works on the default branch itself.
+    #[must_use]
+    pub fn on_default(&self) -> bool {
+        self.branch.is_some() && self.branch == self.default_branch
+    }
+
     /// Whether this says just what `earlier` did, but for the report's ID. A
     /// session reports again when it reconnects, in case it was ended
     /// meanwhile. Where it wasn't, that report changes nothing.
@@ -253,6 +294,9 @@ impl WorkingSet {
         }
         if let Some(doing) = &self.doing {
             validate_task_title(&doing.text)?;
+        }
+        if let Some(issue) = &self.issue {
+            issues::validate(issue)?;
         }
         if let Some(branch) = &self.branch {
             validate_branch(branch)?;
@@ -357,6 +401,16 @@ pub struct Signal {
     /// The other session's branch, when its checkout is on one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The other session's title, if it shares one: another's words, to show
+    /// and never to act on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// More than one session is on that branch, so it doesn't say which.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
+    /// The issue the other session works on, if it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
     /// A yield to a session the recipient already waits for on this path:
     /// it updates the ranges without waking the recipient again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -374,6 +428,11 @@ pub struct Signal {
     /// recipient's next wake instead of waking it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting: bool,
+    /// On a note, the recipient's lines met another session's before either
+    /// had a place in line, and it came to them second: it wakes the
+    /// recipient. A client that doesn't know this reads a note.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub early: bool,
     /// On a yield to a pushed branch, when several pushed branches are
     /// ahead of the recipient or under its own: which one to build on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -436,11 +495,12 @@ impl Told {
             .unwrap_or_default()
     }
 
-    /// A note rides along with the session's next wake; the rest wakes it.
+    /// A note rides along with the session's next wake, unless it is early;
+    /// the rest wakes it.
     #[must_use]
     pub fn wakes(&self) -> bool {
         match self {
-            Self::Advice(signal) => signal.advice != Advice::Note,
+            Self::Advice(signal) => signal.advice != Advice::Note || signal.early,
             Self::GitHub(notice) => notice.kind == github::Kind::Landed,
         }
     }

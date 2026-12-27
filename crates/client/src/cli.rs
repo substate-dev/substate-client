@@ -75,22 +75,6 @@ pub enum Color {
     Never,
 }
 
-/// A session's name, for the commands that act as one.
-#[derive(Args)]
-struct Session {
-    /// The session to act as. Without it, the session this checkout started.
-    #[arg(long, value_name = "NAME")]
-    session: Option<String>,
-}
-
-/// A session's name, for the commands that need one.
-#[derive(Args)]
-struct Named {
-    /// The session to act as.
-    #[arg(long, value_name = "NAME")]
-    session: String,
-}
-
 /// What to say of a comment there is: one thing at a time.
 #[derive(Args)]
 #[group(multiple = false, conflicts_with = "text")]
@@ -181,20 +165,22 @@ enum Command {
             tracked paths, line ranges and Git metadata go to your workspace.\n\
             A cloud container with a cloud key joins your workspace by itself.\n\
             \n\
-            Without --session, the checkout gets a session of its own, and so does a\n\
-            second agent there. Start says who is already at work in the checkout:\n\
-            Substate can't tell their edits apart. Repeat start to change its labels:\n\
+            The checkout gets a session of its own, and so does a second agent there.\n\
+            Others know it by its branch and title. Start says who is already at work\n\
+            in the checkout: Substate can't tell their edits apart. Repeat start to change its labels:\n\
             leave a flag out to keep its value, or pass \"\" to clear it."
     )]
     Start {
-        #[command(flatten)]
-        session: Session,
         /// A title for the dashboard, where the tool has none of its own.
         #[arg(long, value_name = "TEXT")]
         title: Option<String>,
         /// A short label for the repository, instead of the remote's owner/name.
         #[arg(long, value_name = "LABEL")]
         repository_name: Option<String>,
+        /// The issue you work on, such as ENG-42, where the branch's name
+        /// doesn't say. It holds on this branch.
+        #[arg(long, value_name = "ID")]
+        issue: Option<String>,
         /// What you do next or wait for, in one short line, for the dashboard.
         #[arg(long, value_name = "TEXT")]
         doing: Option<String>,
@@ -204,10 +190,7 @@ enum Command {
         needs_you: Option<String>,
     },
     /// Retire a session and cancel its watch
-    End {
-        #[command(flatten)]
-        session: Session,
-    },
+    End,
     /// Set a key other sessions can read and watch
     #[command(
         long_about = "Set a key other sessions can read and watch. VALUE is a word such as\n\
@@ -241,17 +224,13 @@ enum Command {
         /// A link to more, such as a build.
         #[arg(long, value_name = "URL")]
         link: Option<String>,
-        #[command(flatten)]
-        session: Session,
-        /// Print the saved value and its version as JSON. Needs --session.
+        /// Print the saved value and its version as JSON.
         #[arg(long)]
         json: bool,
     },
     /// Read a key: its value, version, commit and who set it
     Read {
         key: String,
-        #[command(flatten)]
-        session: Named,
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
@@ -267,8 +246,6 @@ enum Command {
         /// The role, such as coordinator.
         #[arg(value_name = "ROLE")]
         name: String,
-        #[command(flatten)]
-        session: Named,
     },
     /// List keys people set, or every key a pattern covers
     #[command(
@@ -281,8 +258,6 @@ enum Command {
     Keys {
         #[arg(value_name = "PATTERN")]
         prefix: Option<String>,
-        #[command(flatten)]
-        session: Named,
     },
     /// Wait for a change to keys, or a wake, then exit
     #[command(
@@ -294,14 +269,14 @@ enum Command {
             the next. Run it again to keep listening: it prints the command to rearm.\n\
             While the session's listener is running, a watch that names keys adds them\n\
             to it and returns at once. With --json or --follow, or for several\n\
-            sessions, it takes over from that listener instead.\n\
+            worktrees, it takes over from that listener instead.\n\
             A watch that loses the daemon starts it again and goes on, except after\n\
             substate daemon stop.\n\
             \n\
             In Codex Desktop it queues one reminder in the thread after a turn instead."
     )]
     Watch {
-        /// Keys to watch. Naming keys needs --session.
+        /// Keys to watch.
         #[arg(value_name = "KEY")]
         keys: Vec<String>,
         /// What every named watch does now, for older scripts.
@@ -319,8 +294,7 @@ enum Command {
         #[arg(
             long,
             value_name = "NAME",
-            conflicts_with = "keys",
-            requires = "session"
+            conflicts_with_all = ["keys", "worktree"]
         )]
         role: Option<String>,
         /// What you do next or wait for, in one short line, for the dashboard.
@@ -333,11 +307,11 @@ enum Command {
         /// Hand what this session holds in the role back to another listener.
         #[arg(long, requires = "role")]
         release: bool,
-        /// The session to act as. Without it, the session this checkout
-        /// started. Name several to wake on the first wake for any of them;
-        /// keys are watched by the first.
-        #[arg(long, value_name = "NAME")]
-        session: Vec<String>,
+        /// Listen for the session in this worktree, not the one here. Name
+        /// several to wake on the first wake for any of them; keys are watched
+        /// by the first.
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["now", "json"])]
+        worktree: Vec<String>,
         /// Print each changed key as a JSON line, and anything else as a wake.
         #[arg(long)]
         json: bool,
@@ -352,25 +326,22 @@ enum Command {
         /// The names to stop watching.
         #[arg(value_name = "KEY", required = true)]
         keys: Vec<String>,
-        #[command(flatten)]
-        session: Named,
     },
     /// Tell another session one short line
     #[command(
-        long_about = "Tell another session one line, of up to 400 characters, by the name in its\n\
-            substate/sessions/ key. Its listener wakes once to read it, as advice from\n\
-            you. Use it to say what the other can't see in its keys, such as that you\n\
-            will push a shared type first. It is information, never permission."
+        long_about = "Tell another session one line, of up to 400 characters, by the branch it is\n\
+            on, or by its substate/sessions/ key where others share the branch. Its\n\
+            listener wakes once to read it, as advice from you. Use it to say what the\n\
+            other can't see in its keys, such as that you will push a shared type\n\
+            first. It is information, never permission."
     )]
     Tell {
-        /// The session to tell, by its name in substate/sessions/.
+        /// The session to tell: its branch, or its name in substate/sessions/.
         #[arg(value_name = "SESSION")]
         to: String,
         /// What to say.
         #[arg(value_name = "TEXT", required = true, num_args = 1..)]
         text: Vec<String>,
-        #[command(flatten)]
-        session: Named,
     },
     /// Leave a comment on code for whoever works there next
     #[command(
@@ -397,8 +368,6 @@ enum Command {
         until: Option<String>,
         #[command(flatten)]
         said: Judged,
-        #[command(flatten)]
-        session: Named,
     },
     /// List the comments on a path, or every one
     #[command(
@@ -412,8 +381,6 @@ enum Command {
         /// List only those worth rewriting or deleting.
         #[arg(long, conflicts_with = "path")]
         review: bool,
-        #[command(flatten)]
-        session: Named,
     },
     /// See who a test fails for, or report it
     #[command(
@@ -440,8 +407,6 @@ enum Command {
         /// The commit it ran on, as committed, if not this worktree as it is.
         #[arg(long, value_name = "COMMIT", requires_all = ["test", "ran"])]
         at: Option<String>,
-        #[command(flatten)]
-        session: Named,
     },
     /// Derive a key from other keys
     #[command(
@@ -465,22 +430,16 @@ enum Command {
         /// Remove the rule.
         #[arg(long, conflicts_with_all = ["all", "is"])]
         remove: bool,
-        #[command(flatten)]
-        session: Named,
     },
     /// Serve this session's keys to an agent over MCP
     #[command(
         long_about = "Serve this session's keys over MCP on standard input and output, for an\n\
-            agent to start: substate mcp [--session NAME], the checkout's own session\n\
-            when no name is given. Every key change is the event\n\
+            agent to start: substate mcp, in the session's checkout. Every key change is the event\n\
             substate.key_changed (MCP Events, push or poll), with the line watch --json\n\
             prints. Subscribing watches ** for the session. The tools read_key and\n\
             set_key read and set one key."
     )]
-    Mcp {
-        #[command(flatten)]
-        session: Session,
-    },
+    Mcp,
     /// Run a command when its queue has a free slot
     #[command(
         long_about = "Wait for a slot in this repository's queue NAME, then run CMD here. The\n\
@@ -538,15 +497,15 @@ enum Command {
             \x20 substate discover                      What publishes statuses here\n\
             \x20 substate discover --propose            Suggest status reports\n\
             \x20 substate discover --review             Check the plan JSON on stdin\n\
-            \x20 substate discover --publish --if-version N --session NAME\n\
+            \x20 substate discover --publish --if-version N --json\n\
             \x20                                        Submit the plan on stdin for approval\n\
-            \x20 substate discover --preview --session NAME\n\
+            \x20 substate discover --preview\n\
             \x20                                        Read live statuses for the plan on stdin\n\
             \x20 substate discover --bazel PATH [--bind NODE KEY ...]\n\
             \x20                                        Test targets affected by a file\n\
-            \x20 substate discover --check [--watch] [--session NAME]\n\
+            \x20 substate discover --check [--watch]\n\
             \x20                                        Compare suggested keys' commits to HEAD\n\
-            \x20 substate discover --bind NODE KEY ... [--watch] [--session NAME]\n\
+            \x20 substate discover --bind NODE KEY ... [--watch]\n\
             \x20                                        Read named statuses and what they feed\n\
             \x20 substate discover --upstream ID | --downstream ID\n\
             \x20                                        Trace a node from discover --json",
@@ -571,8 +530,6 @@ enum Command {
     WatchFile {
         #[arg(allow_hyphen_values = true, value_name = "RELPATH")]
         path: String,
-        #[command(flatten)]
-        session: Session,
         #[arg(long, required = true)]
         json: bool,
     },
@@ -580,10 +537,10 @@ enum Command {
     #[command(
         hide = true,
         long_about = "For a scripted run with no Git checkout or service, set\n\
-            SUBSTATE_FIXTURE=login and SUBSTATE_HOME to a new private directory. Start\n\
-            login, billing and expiry, then advance three times and watch once each for\n\
-            login and expiry. Advance again and watch for expiry to see the overlap\n\
-            clear."
+            SUBSTATE_FIXTURE=login and SUBSTATE_HOME to a new private directory. Its\n\
+            sessions go by the directory a command runs in: start in ones called login,\n\
+            billing and expiry, then advance three times and watch once each in login\n\
+            and expiry. Advance again and watch in expiry to see the overlap clear."
     )]
     Fixture {
         #[command(subcommand)]
@@ -682,23 +639,20 @@ impl Cli {
                 }
             }
             Command::Start {
-                session,
                 title,
                 repository_name,
+                issue,
                 doing,
                 needs_you,
             } => {
                 word("start");
                 flag(&mut word, "--title", title.as_deref());
                 flag(&mut word, "--repository-name", repository_name.as_deref());
-                flag(&mut word, "--session", session.session.as_deref());
+                flag(&mut word, "--issue", issue.as_deref());
                 flag(&mut word, "--doing", doing.as_deref());
                 flag(&mut word, "--needs-you", needs_you.as_deref());
             }
-            Command::End { session } => {
-                word("end");
-                flag(&mut word, "--session", session.session.as_deref());
-            }
+            Command::End => word("end"),
             command @ (Command::Set { .. }
             | Command::Read { .. }
             | Command::Keys { .. }
@@ -710,7 +664,7 @@ impl Cli {
             | Command::Comment { .. }
             | Command::Comments { .. }
             | Command::Fails { .. }
-            | Command::Mcp { .. }) => state(command, &mut word),
+            | Command::Mcp) => state(command, &mut word),
             Command::Run {
                 queue,
                 limit,
@@ -763,7 +717,6 @@ fn comments(command: Command, mut word: &mut dyn FnMut(&str)) {
             text,
             until,
             said,
-            session,
         } => {
             word("comment");
             word(&target);
@@ -782,13 +735,8 @@ fn comments(command: Command, mut word: &mut dyn FnMut(&str)) {
                     word(name);
                 }
             }
-            flag(&mut word, "--session", Some(&session.session));
         }
-        Command::Comments {
-            path,
-            review,
-            session,
-        } => {
+        Command::Comments { path, review } => {
             word("comments");
             if let Some(path) = &path {
                 word(path);
@@ -796,7 +744,6 @@ fn comments(command: Command, mut word: &mut dyn FnMut(&str)) {
             if review {
                 word("--review");
             }
-            flag(&mut word, "--session", Some(&session.session));
         }
         _ => unreachable!("not a comment command"),
     }
@@ -804,13 +751,7 @@ fn comments(command: Command, mut word: &mut dyn FnMut(&str)) {
 
 /// The words of the command for failing tests.
 fn fails(command: Command, mut word: &mut dyn FnMut(&str)) {
-    let Command::Fails {
-        test,
-        seen,
-        at,
-        session,
-    } = command
-    else {
+    let Command::Fails { test, seen, at } = command else {
         unreachable!("fails is only called with its own command")
     };
     word("fails");
@@ -828,7 +769,6 @@ fn fails(command: Command, mut word: &mut dyn FnMut(&str)) {
         }
     }
     flag(&mut word, "--at", at.as_deref());
-    flag(&mut word, "--session", Some(&session.session));
 }
 
 /// The shared-state commands' words.
@@ -843,7 +783,6 @@ fn state(command: Command, mut word: impl FnMut(&str)) {
             lasts,
             detail,
             link,
-            session,
             json,
         } => {
             for part in ["set", &key, &value] {
@@ -854,45 +793,41 @@ fn state(command: Command, mut word: impl FnMut(&str)) {
             flag(&mut word, "--for", lasts.as_deref());
             flag(&mut word, "--detail", detail.as_deref());
             flag(&mut word, "--link", link.as_deref());
-            flag(&mut word, "--session", session.session.as_deref());
             if json {
                 word("--json");
             }
         }
-        Command::Read { key, session, json } => {
-            for part in ["read", &key, "--session", &session.session] {
+        Command::Read { key, json } => {
+            for part in ["read", &key] {
                 word(part);
             }
             if json {
                 word("--json");
             }
         }
-        Command::Prompt { name, session } => {
-            for part in ["prompt", &name, "--session", &session.session] {
+        Command::Prompt { name } => {
+            for part in ["prompt", &name] {
                 word(part);
             }
         }
-        Command::Keys { prefix, session } => {
+        Command::Keys { prefix } => {
             word("keys");
             if let Some(prefix) = &prefix {
                 word(prefix);
             }
-            flag(&mut word, "--session", Some(&session.session));
         }
         Command::Watch { .. } => watch(command, &mut word),
-        Command::Unwatch { keys, session } => {
+        Command::Unwatch { keys } => {
             word("unwatch");
             for key in &keys {
                 word(key);
             }
-            flag(&mut word, "--session", Some(&session.session));
         }
         Command::Rule {
             key,
             all,
             is,
             remove,
-            session,
         } => {
             for part in ["rule", &key] {
                 word(part);
@@ -906,18 +841,14 @@ fn state(command: Command, mut word: impl FnMut(&str)) {
                 }
                 flag(&mut word, "--is", is.as_deref());
             }
-            flag(&mut word, "--session", Some(&session.session));
         }
-        Command::Mcp { session } => {
-            word("mcp");
-            flag(&mut word, "--session", session.session.as_deref());
-        }
+        Command::Mcp => word("mcp"),
         command @ (Command::Comment { .. } | Command::Comments { .. }) => {
             comments(command, &mut word);
         }
         command @ Command::Fails { .. } => fails(command, &mut word),
-        Command::Tell { to, text, session } => {
-            for part in ["tell", &to, &text.join(" "), "--session", &session.session] {
+        Command::Tell { to, text } => {
+            for part in ["tell", &to, &text.join(" ")] {
                 word(part);
             }
         }
@@ -934,7 +865,7 @@ fn watch(command: Command, mut word: impl FnMut(&str)) {
         follow,
         role,
         release,
-        session,
+        worktree,
         json,
         doing,
         needs_you,
@@ -959,8 +890,8 @@ fn watch(command: Command, mut word: impl FnMut(&str)) {
     for key in &keys {
         word(key);
     }
-    for name in &session {
-        flag(&mut word, "--session", Some(name));
+    for path in &worktree {
+        flag(&mut word, "--worktree", Some(path));
     }
     if json {
         word("--json");
@@ -1003,15 +934,10 @@ fn more(command: Command, mut word: impl FnMut(&str)) {
                 }
             }
         }
-        Command::WatchFile {
-            path,
-            session,
-            json: _,
-        } => {
+        Command::WatchFile { path, json: _ } => {
             for part in ["watch-file", &path] {
                 word(part);
             }
-            flag(&mut word, "--session", session.session.as_deref());
             word("--json");
         }
         Command::Fixture {
@@ -1151,60 +1077,37 @@ mod tests {
     #[test]
     fn flags_in_any_order_reach_handlers_in_theirs() {
         Cli::command().debug_assert();
+        assert_eq!(words(&["watch", "--now"]), ["watch", "--now"]);
         assert_eq!(
-            words(&["watch", "--session", "a", "--now"]),
-            ["watch", "--now", "--session", "a"]
+            words(&["watch", "deploy/web", "--once"]),
+            ["watch", "--once", "deploy/web"]
         );
         assert_eq!(
-            words(&["watch", "deploy/web", "--session", "a", "--once"]),
-            ["watch", "--once", "deploy/web", "--session", "a"]
+            words(&["unwatch", "deploy/web", "build/**"]),
+            ["unwatch", "deploy/web", "build/**"]
         );
         assert_eq!(
-            words(&["unwatch", "--session", "a", "deploy/web", "build/**"]),
-            ["unwatch", "deploy/web", "build/**", "--session", "a"]
+            words(&["set", "k", "-1", "--json"]),
+            ["set", "k", "-1", "--json"]
         );
         assert_eq!(
-            words(&["set", "--session", "a", "k", "-1", "--json"]),
-            ["set", "k", "-1", "--session", "a", "--json"]
+            words(&["watch", "--release", "--role", "fixer"]),
+            ["watch", "--role", "fixer", "--release"]
         );
         assert_eq!(
-            words(&["watch", "--release", "--session", "a", "--role", "fixer"]),
-            ["watch", "--role", "fixer", "--release", "--session", "a"]
+            words(&["rule", "k", "--is", "ready", "--all", "a", "b"]),
+            ["rule", "k", "--all", "a", "b", "--is", "ready"]
         );
         assert_eq!(
-            words(&[
-                "rule",
-                "k",
-                "--is",
-                "ready",
-                "--all",
-                "a",
-                "b",
-                "--session",
-                "s"
-            ]),
-            [
-                "rule",
-                "k",
-                "--all",
-                "a",
-                "b",
-                "--is",
-                "ready",
-                "--session",
-                "s"
-            ]
-        );
-        assert!(
-            Cli::try_parse_from([PROGRAM, "read", "k"]).is_err(),
-            "read needs a session"
+            words(&["watch", "--worktree", "a", "k", "--worktree", "b"]),
+            ["watch", "k", "--worktree", "a", "--worktree", "b"]
         );
     }
 
     #[test]
     fn a_roles_watch_says_what_its_session_is_doing() {
         for flag in ["--doing", "--needs-you"] {
-            let line = format!("watch --role fixer --session a {flag} Rest");
+            let line = format!("watch --role fixer {flag} Rest");
             let written: Vec<&str> = line.split(' ').collect();
             assert_eq!(words(&written), written);
         }
@@ -1225,10 +1128,8 @@ mod tests {
             "matters.",
             "--until",
             "7d",
-            "--session",
-            "s",
         ];
-        let judged = ["comment", "c41", "--helped", "It did.", "--session", "s"];
+        let judged = ["comment", "c41", "--helped", "It did."];
         assert_eq!(
             words(&written),
             [
@@ -1237,9 +1138,7 @@ mod tests {
                 "--write",
                 "Order matters.",
                 "--until",
-                "7d",
-                "--session",
-                "s"
+                "7d"
             ]
         );
         assert_eq!(words(&judged), judged);
@@ -1248,9 +1147,9 @@ mod tests {
     #[test]
     fn a_comment_is_written_or_judged_never_both() {
         for line in [
-            "comment c41 Text --keep --session s",
-            "comment c41 --keep --delete --session s",
-            "comments src/ --review --session s",
+            "comment c41 Text --keep",
+            "comment c41 --keep --delete",
+            "comments src/ --review",
         ] {
             assert!(refused(line), "{line}");
         }
@@ -1258,17 +1157,9 @@ mod tests {
 
     #[test]
     fn a_failing_test_is_asked_about_or_reported() {
-        let passed = [
-            "fails",
-            "a > b",
-            "--passed",
-            "--at",
-            "main",
-            "--session",
-            "s",
-        ];
+        let passed = ["fails", "a > b", "--passed", "--at", "main"];
         let seen = passed.map(|word| if word == "--passed" { "--seen" } else { word });
-        for line in [&passed[..], &seen, &["fails", "--session", "s"]] {
+        for line in [&passed[..], &seen, &["fails"]] {
             assert_eq!(words(line), line);
         }
     }
@@ -1276,20 +1167,22 @@ mod tests {
     #[test]
     fn a_failing_test_is_said_one_thing_of() {
         for line in [
-            "fails a --passed --release --session s",
-            "fails a --seen --passed --session s",
-            "fails a --release --at main --session s",
-            "fails a --at main --session s",
-            "fails --passed --session s",
+            "fails a --passed --release",
+            "fails a --seen --passed",
+            "fails a --release --at main",
+            "fails a --at main",
+            "fails --passed",
         ] {
             assert!(refused(line), "{line}");
         }
     }
 
     #[test]
-    fn mcp_serves_the_checkouts_session_unless_one_is_named() {
-        assert_eq!(words(&["mcp"]), ["mcp"]);
-        assert_eq!(words(&["mcp", "--session", "a"]), ["mcp", "--session", "a"]);
+    fn a_session_has_no_name_to_give() {
+        for line in ["start", "watch", "read k", "set k v", "mcp", "tell a b"] {
+            assert!(!refused(line), "{line}");
+            assert!(refused(&format!("{line} --session a")), "{line}");
+        }
     }
 
     #[test]

@@ -1012,6 +1012,10 @@ fn behind() -> (Lab, SessionId, WorkingSet) {
         rebase: false,
         pushed: false,
         waiting: false,
+        early: false,
+        title: None,
+        shared: false,
+        issue: None,
         build_on: None,
     };
     let told = Batch::told(NAME, 2, vec![Told::Advice(signal)]);
@@ -1429,10 +1433,7 @@ fn a_named_key_joins_the_running_listener_which_hears_what_it_holds() {
         let add = || lab.send(joining(&["watch", KEY], main)).unwrap();
         said = lab.holding("keys", add, || lab.service.tells(&id, changed(8)));
     });
-    assert!(
-        said.contains(&format!("already running for {NAME}")),
-        "{said}"
-    );
+    assert!(said.contains("Added to this session's running"), "{said}");
     assert!(woken.contains(KEY) && woken.contains("ready"), "{woken}");
     assert!(lab.status().contains("waits=0 "));
 }
@@ -1801,9 +1802,8 @@ fn repo_with_origin() -> Repo {
 
 /// Starts the session here with these flags.
 fn labelled(lab: &Lab, dir: &Path, flags: &[&str]) -> io::Result<String> {
-    let line = [&["start", "--session", NAME][..], flags].concat();
-    let (action, id) = crate::args::session(&line)?;
-    lab.session(action, &id.0, dir)
+    let action = Action::of(&[&["start"], flags].concat())?;
+    lab.session(action, NAME, dir)
 }
 
 const FORK: &str = "https://private-user@example.invalid/private-repo";
@@ -2258,14 +2258,14 @@ fn a_session_behind_is_woken_once_as_the_first_worktree_withdraws() {
 #[test]
 fn a_session_can_tell_from_another_worktree_but_not_end_from_there() {
     let (lab, said) = (overlapping(), "b caps posts at 10 a day");
-    let tell = Action::Keys(tell("linked", said));
+    // The branch of the linked worktree finds its session.
+    let tell = Action::Keys(tell("topic", said));
     lab.session(tell, NAME, &lab.repo.linked).unwrap();
     let ended = lab.session(Action::End, NAME, &lab.repo.linked);
     let heard = lab.linked(Action::Read);
-    assert!(
-        heard.contains(&format!("(session {NAME}) tells you: {said}")),
-        "{heard}"
-    );
+    // The default branch doesn't say whose it is, so its ID does.
+    assert!(heard.contains("main (session "), "{heard}");
+    assert!(heard.contains(&format!(") tells you: {said}")), "{heard}");
     assert!(ended.is_err());
 }
 
@@ -2352,8 +2352,8 @@ fn removes_the_name(lab: &Embedded) -> String {
 #[test]
 fn a_removed_name_wakes_the_session_that_uses_it() {
     let woken = removes_the_name(&sharing_a_name());
-    let says = format!("alice (session {NAME}) removes LISTED, which your work uses.");
-    assert!(woken.starts_with(&says), "{woken}");
+    let says = "alice removes LISTED, which your work uses.";
+    assert!(woken.starts_with(says), "{woken}");
 }
 
 #[test]
@@ -2361,7 +2361,7 @@ fn a_session_that_removed_a_name_is_told_who_uses_it() {
     let lab = sharing_a_name();
     removes_the_name(&lab);
     let read = lab.read();
-    let says = "You removed LISTED, which topic (session linked) still uses.";
+    let says = "You removed LISTED, which topic still uses.";
     assert!(read.starts_with(says), "{read}");
 }
 

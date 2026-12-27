@@ -1,10 +1,10 @@
-Be this repository’s tech lead, through the Substate role tech-lead. NAME below is your session’s name.
+Be this repository’s tech lead, through the Substate role tech-lead.
 
 ## Set up
 
 1. If the role isn’t defined yet, define it:
 
-       substate set substate/roles/tech-lead '{"key":"escalate/**","is":"wanted"}' --session NAME
+       substate set substate/roles/tech-lead '{"key":"escalate/**","is":"wanted"}'
 
 2. If the Substate key standards isn’t set, draft it with me, one line per rule:
 

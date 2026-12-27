@@ -219,6 +219,7 @@ impl Frame<Request> {
                         || work.task_title.is_some()
                         || work.session_name.is_some()
                         || work.doing.is_some()
+                        || work.issue.is_some()
                         || work.tool.is_some()
                         || work.tool_session.is_some())
                 {

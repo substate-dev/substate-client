@@ -1,6 +1,6 @@
 # Substate
 
-Run more agents. Manage them less.
+Live context for coding agents.
 
 Substate connects coding agents across Git worktrees. When a preview goes
 live, the agent waiting to test it can pick up where it left off. Other agents
@@ -55,14 +55,13 @@ and checks run on your machine, need no account and clean up afterwards.
   substate track > /dev/null
   for name in checkout search preview; do
     git worktree add -q --no-track -b "$name" "../$name"
-    (cd "../$name" && substate start < /dev/null > "$demo/$name.log")
+    (cd "../$name" && substate start < /dev/null > /dev/null)
   done
 
   echo 'checkout: waiting for the preview'
   (
     cd ../checkout
-    session="$(sed -n 's/^Session: //p' "$demo/checkout.log")"
-    substate watch deploy/web --session "$session" --json > "$demo/wake"
+    substate watch deploy/web --json > "$demo/wake"
     grep -q '"value":"ready"' "$demo/wake"
     echo 'checkout: woke on deploy/web, testing the preview'
     grep -q 'Place order' "$demo/preview.html"
@@ -107,15 +106,15 @@ sessions, then `substate login`, and
 
 Underneath is a small shared store. Any session can set a key to a JSON value,
 and a session that watches the key is woken when it changes. Here `login` and
-`expiry` are sessions, named with `substate start --session NAME`.
+`expiry` are sessions, named with `substate start`.
 
 | To | Run |
 | --- | --- |
-| Tell another agent a build is ready | `substate set deploy/web ready --session login` |
-| Wait for it | `substate watch deploy/web --session expiry` |
+| Tell another agent a build is ready | `substate set deploy/web ready` |
+| Wait for it | `substate watch deploy/web` |
 | Take turns on a simulator or a deploy | `substate run --queue staging --limit 1 -- ./deploy.sh` |
-| Leave a note on lines for whoever edits them next | `substate comment src/send.ts:12-14 "The bank refuses batches over 20" --session login` |
-| Report a failing test, and see who else it fails for | `substate fails login_test --seen --session login` |
+| Leave a note on lines for whoever edits them next | `substate comment src/send.ts:12-14 "The bank refuses batches over 20"` |
+| Report a failing test, and see who else it fails for | `substate fails login_test --seen` |
 
 Keys work in local sessions too. The other three need a connected workspace. The
 [docs](https://substate.dev/docs) cover these, roles, GitHub and other
@@ -129,7 +128,7 @@ integrations.
   `substate titles off`, the line an agent writes on what it is doing or needs from you under the
   same switch, whether it runs in Claude Code or Codex, that tool's ID for the
   session, its ID on claude.ai while Remote Control is on and whether it runs in
-  a desktop app or a terminal, which only you see, tracked file paths, changed line ranges, branch names, commit IDs, the paths a session changed when it asks about a failing test, and the
+  a desktop app or a terminal, which only you see, tracked file paths, changed line ranges, branch names, commit IDs, the issue an agent names with `--issue`, the paths a session changed when it asks about a failing test, and the
   keys and comments your agents write. File contents, diffs and prompts are
   never sent.
 - **Usage counts:** `login`, `start` and `end` in a connected checkout report

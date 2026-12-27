@@ -2,7 +2,7 @@ use crate::{Action, HELP};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read};
 use substate_protocol::{
-    SessionId, keys, keys::Operation, validate_repository_name, validate_task_title,
+    issues, keys, keys::Operation, validate_repository_name, validate_task_title,
 };
 
 // Missing flags preserve the existing value. An explicit empty string
@@ -12,6 +12,8 @@ use substate_protocol::{
 pub(crate) struct Labels {
     pub task_title: Option<String>,
     pub repository_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
 }
 
 impl Labels {
@@ -22,44 +24,33 @@ impl Labels {
         if let Some(name) = self.repository_name.as_deref().filter(|s| !s.is_empty()) {
             validate_repository_name(name)?;
         }
+        if let Some(issue) = self.issue.as_deref().filter(|s| !s.is_empty()) {
+            issues::parse(issue).ok_or("expected an issue such as ENG-42")?;
+        }
         Ok(())
     }
 }
 
-pub(super) fn session(words: &[&str]) -> io::Result<(Action, SessionId)> {
-    session_with(words, crate::identity::default_session)
-}
-
-/// Whether a command names no session and so acts as the one this checkout
-/// started.
-pub(super) fn own_session(words: &[&str]) -> bool {
-    matches!(words, ["start" | "end" | "watch"] | ["watch", "--now"])
-        || matches!(words, ["set", ..]) && !words.contains(&"--session")
-}
-
-fn session_with(
-    words: &[&str],
-    default: impl FnOnce() -> io::Result<SessionId>,
-) -> io::Result<(Action, SessionId)> {
-    if own_session(words) {
-        return Ok((Action::parse(words)?, default()?));
-    }
-    if let ["start", options @ ..] = words {
+impl Action {
+    /// What a session command asks for.
+    pub fn of(words: &[&str]) -> io::Result<Self> {
+        let ["start", options @ ..] = words else {
+            return Self::parse(words);
+        };
         let mut flags = options;
-        let mut name = None;
         let mut labels = Labels::default();
         while let [flag, value, rest @ ..] = flags {
-            if *flag != "--session" && value.starts_with("--") {
+            if value.starts_with("--") {
                 return Err(io::Error::other(HELP));
             }
             match *flag {
-                "--session" if name.is_none() => name = Some(SessionId((*value).into())),
                 "--title" if labels.task_title.is_none() => {
                     labels.task_title = Some((*value).into())
                 }
                 "--repository-name" if labels.repository_name.is_none() => {
                     labels.repository_name = Some((*value).into())
                 }
+                "--issue" if labels.issue.is_none() => labels.issue = Some((*value).into()),
                 _ => return Err(io::Error::other(HELP)),
             }
             flags = rest;
@@ -73,15 +64,9 @@ fn session_with(
         } else {
             Action::StartWith(labels)
         };
-        return Ok((action, name.ok_or_else(|| io::Error::other(HELP))?));
+        Ok(action)
     }
-    let [command @ .., "--session", name] = words else {
-        return Err(io::Error::other(HELP));
-    };
-    Ok((Action::parse(command)?, SessionId((*name).into())))
-}
 
-impl Action {
     pub fn parse(words: &[&str]) -> io::Result<Self> {
         let operation = match words {
             ["start"] => return Ok(Self::Start),
@@ -340,34 +325,21 @@ fn a_set_value_is_a_word_or_any_json() {
 }
 
 #[test]
-fn a_bare_checkout_command_finds_the_checkouts_session() {
-    for verb in ["start", "watch", "end"] {
-        let own = || Ok(SessionId("auto-example".into()));
-        let (action, name) = session_with(&[verb], own).unwrap();
-        assert!(action == Action::parse(&[verb]).unwrap());
-        assert_eq!(name.0, "auto-example");
-    }
+fn a_start_takes_its_labels() {
+    let labelled = Action::of(&["start", "--title", "Login"]).unwrap();
+    assert!(
+        matches!(labelled, Action::StartWith(labels) if labels.task_title.as_deref() == Some("Login"))
+    );
 }
 
 #[test]
-fn a_named_session_is_taken_as_it_is() {
-    for verb in ["start", "watch", "end"] {
-        let words = [verb, "--session", "mine"];
-        let (action, name) = session_with(&words, || unreachable!()).unwrap();
-        assert!(action == Action::parse(&[verb]).unwrap());
-        assert_eq!(name.0, "mine");
-    }
-}
-
-#[test]
-fn any_other_command_needs_its_session_named() {
-    for words in [
-        &["read"][..],
-        &["keys"],
-        &["watch", "test/login"],
-        &["start", "--title", "Login"],
-        &["read", "--session"],
+fn a_start_takes_nothing_but_labels() {
+    assert!(Action::of(&["start"]).unwrap() == Action::Start);
+    for flags in [
+        &["--session", "a"][..],
+        &["--title"],
+        &["--title", "--issue"],
     ] {
-        assert!(session_with(words, || unreachable!()).is_err());
+        assert!(Action::of(&[&["start"], flags].concat()).is_err());
     }
 }

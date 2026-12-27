@@ -222,23 +222,27 @@ fn the_same_snapshot_has_two_possible_owners() {
 #[test]
 fn a_signal_says_all_there_is_to_know_and_no_more() {
     let team = team().pushes("a", 10..=40).pushes("b", 30..=60);
-    let signal = |advice| Signal {
+    let signal = |advice, other: Option<&str>| Signal {
         position: 2,
         report: ReportId("2".into()),
         advice,
         path: FILE.into(),
         lines: Some(lines(30..=40)),
-        other: None,
+        other: other.map(Into::into),
         branch: None,
         repeat: false,
         rebase: false,
         // `a`'s branch is pushed, so the yield to it says so.
         pushed: advice == Yield,
         waiting: false,
+        early: false,
+        title: None,
+        shared: false,
+        issue: None,
         build_on: None,
     };
-    assert_eq!(team.heard_one("a"), signal(Continue));
-    assert_eq!(team.heard_one("b"), signal(Yield));
+    assert_eq!(team.heard_one("a"), signal(Continue, None));
+    assert_eq!(team.heard_one("b"), signal(Yield, Some("a")));
 }
 
 /// Each step's deliveries, from this team on.

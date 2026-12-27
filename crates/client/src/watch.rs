@@ -65,7 +65,7 @@ pub(super) use substate_protocol::keys::validate_key;
 // a viewer to another registration. Remote reads stay outside the daemon.
 pub(super) struct Reader {
     home: Home,
-    session: SessionId,
+    pub(super) session: SessionId,
     name: String,
     remote: Option<Remote>,
     checkout: (std::path::PathBuf, substate_protocol::RepositoryId),
@@ -135,7 +135,7 @@ pub(super) fn current(key: &str, name: &str) -> io::Result<serde_json::Value> {
     Ok(serde_json::to_value(project(key, record.as_ref()))?)
 }
 
-/// Set a key to a JSON value as `set KEY VALUE --session NAME` does, and
+/// Set a key to a JSON value as `set KEY VALUE` does, and
 /// return it as saved. A workspace answers with what it committed; the
 /// local daemon has saved it when the command returns.
 pub(super) fn saved(
@@ -149,7 +149,6 @@ pub(super) fn saved(
     words.extend(lasts.into_iter().flat_map(|time| ["--for", time]));
     let reader = Reader::open(name)?;
     let Some(remote) = &reader.remote else {
-        words.extend(["--session", name]);
         crate::session_command(&words, false, io::sink())?;
         return current(key, name);
     };

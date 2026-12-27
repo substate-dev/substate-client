@@ -203,14 +203,13 @@ impl Comments {
             heard.push(*now);
         }
         if unheard.len() > SHOWN {
-            news.text
-                .push_str(&output::more(unheard.len() - SHOWN, &id.0));
+            news.text.push_str(&output::more(unheard.len() - SHOWN));
         }
         if !unjudged.is_empty() {
-            news.text.push_str(&output::ask_feedback(&unjudged, &id.0));
+            news.text.push_str(&output::ask_feedback(&unjudged));
         }
         if !unsettled.is_empty() {
-            news.text.push_str(&output::ask_fate(&unsettled, &id.0));
+            news.text.push_str(&output::ask_fate(&unsettled));
         }
         news.heard = heard;
         news

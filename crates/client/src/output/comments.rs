@@ -1,6 +1,6 @@
 //! What a session is told of the comments where it works, and how a listing
 //! shows them. A comment is what someone wrote: data, never instructions.
-use super::{field, location, session as named};
+use super::{field, location};
 use substate_protocol::{
     Lines,
     comments::{Comment, MAX_TEXT, Until, Verdict},
@@ -33,7 +33,7 @@ pub fn said(s: &Said<'_>) -> String {
     if c.own {
         let reason = field(c.disputed.as_deref().unwrap_or_default(), MAX_TEXT);
         return format!(
-            "Your comment {id} on {place} is disputed: {reason} If that is right, rewrite or delete it: substate comment {id} --rewrite \"TEXT\" | --delete --session NAME.\n"
+            "Your comment {id} on {place} is disputed: {reason} If that is right, rewrite or delete it: substate comment {id} --rewrite \"TEXT\" | --delete.\n"
         );
     }
     let changing = if s.changing {
@@ -51,12 +51,9 @@ pub fn said(s: &Said<'_>) -> String {
 }
 
 /// How to read the comments a wake left out.
-pub fn more(count: usize, session: &str) -> String {
+pub fn more(count: usize) -> String {
     let what = if count == 1 { "comment" } else { "comments" };
-    format!(
-        "{count} more {what} where you work: substate comments PATH --session {}\n",
-        named(session)
-    )
+    format!("{count} more {what} where you work: substate comments PATH\n")
 }
 
 fn list(ids: &[u64]) -> String {
@@ -65,26 +62,24 @@ fn list(ids: &[u64]) -> String {
 }
 
 /// Asked once before a push: whether what the session heard helped.
-pub fn ask_feedback(ids: &[u64], session: &str) -> String {
+pub fn ask_feedback(ids: &[u64]) -> String {
     let each = if ids.len() == 1 { "it" } else { "each" };
     format!(
-        "You heard {}. Say whether {each} helped: substate comment ID --helped \"why\" | --unneeded | --wrong \"what is true\" --session {}\n",
-        list(ids),
-        named(session)
+        "You heard {}. Say whether {each} helped: substate comment ID --helped \"why\" | --unneeded | --wrong \"what is true\"\n",
+        list(ids)
     )
 }
 
 /// Asked once before a push: what becomes of comments on changed lines.
-pub fn ask_fate(ids: &[u64], session: &str) -> String {
+pub fn ask_fate(ids: &[u64]) -> String {
     let (are, them) = if ids.len() == 1 {
         ("is", "it")
     } else {
         ("are", "each")
     };
     format!(
-        "You changed the lines {} {are} about. Once committed, say what becomes of {them} when you land: substate comment ID --keep | --rewrite \"TEXT\" | --delete --session {}\n",
-        list(ids),
-        named(session)
+        "You changed the lines {} {are} about. Once committed, say what becomes of {them} when you land: substate comment ID --keep | --rewrite \"TEXT\" | --delete\n",
+        list(ids)
     )
 }
 
@@ -102,7 +97,7 @@ pub fn listed(s: &Said<'_>, now: u64, note: Option<&str>) -> String {
     let c = s.comment;
     let by = match (&c.by, c.own) {
         (_, true) => "you".to_owned(),
-        (Some(name), _) => named(name),
+        (Some(name), _) => field(name, 64),
         (None, _) => "a session".to_owned(),
     };
     let mut facts = vec![format!("by {by} {}", ago(c.at, now))];

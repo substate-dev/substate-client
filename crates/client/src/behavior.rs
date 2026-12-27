@@ -289,6 +289,10 @@ mod tests {
             rebase: false,
             pushed: false,
             waiting: false,
+            early: false,
+            title: None,
+            shared: false,
+            issue: None,
             build_on: None,
         }
     }

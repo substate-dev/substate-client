@@ -1,4 +1,4 @@
-use substate_client::output::{for_session, hints, news, state, wake, wake_with};
+use substate_client::output::{Who, for_worktree, hints, news, state, wake, wake_with};
 use substate_protocol::{
     Advice, Batch, BuildOn, ReportId, SessionId, Signal, Told,
     github::{Kind, Notice},
@@ -30,6 +30,10 @@ fn signal(advice: Advice) -> Signal {
         rebase: false,
         pushed: false,
         waiting: false,
+        early: false,
+        title: None,
+        shared: false,
+        issue: None,
         build_on: None,
     }
 }
@@ -339,6 +343,62 @@ fn one_instruction_per_file_keeps_exact_ranges_and_distinct_actions() {
     assert_eq!(display, batch);
 }
 
+/// Lines another session changes too, before either has pushed.
+fn met(branch: &str, session: &str) -> Signal {
+    Signal {
+        advice: Advice::Note,
+        early: true,
+        ..about(branch, session)
+    }
+}
+
+#[test]
+fn lines_met_before_a_push_wake_and_say_to_carry_on() {
+    let text = advised(&[Signal {
+        issue: Some("ENG-57".into()),
+        title: Some("Fix login bug".into()),
+        ..at(44, 47, met("fix-login", "login"))
+    }]);
+    assert_eq!(
+        text.lines().next().unwrap(),
+        "ENG-57 on fix-login (\"Fix login bug\") is changing src/lib.rs lines 44–46 too. No one has pushed yet. \
+         Carry on: the first to push goes first. If your part stands alone, push it now. If you're \
+         solving the same thing, settle it: substate tell fix-login \"one line\"."
+    );
+}
+
+#[test]
+fn several_met_before_a_push_share_one_line_that_names_each() {
+    let text = advised(&[
+        at(3, 5, met("fix-login", "login")),
+        at(8, 9, met("fix-login", "login")),
+        at(20, 21, met("expiry", "expiry")),
+    ]);
+    let line = text.lines().next().unwrap();
+    assert!(line.contains("lines 3–4, 8; expiry"), "{line}");
+    assert!(line.contains("substate tell OTHER"), "{line}");
+}
+
+#[test]
+fn what_to_do_about_lines_met_is_whole_however_long_the_places() {
+    let long = Signal {
+        path: "界/".repeat(300),
+        ..met(&"b".repeat(200), "login")
+    };
+    let many: Vec<_> = (0..9)
+        .map(|i| Signal {
+            other: Some(format!("session-{i}")),
+            ..long.clone()
+        })
+        .collect();
+    for signals in [&many[..1], &many] {
+        let text = advised(signals);
+        let line = text.lines().next().unwrap();
+        assert!(line.chars().count() <= 400, "{line}");
+        assert!(line.ends_with("\"one line\"."), "{line}");
+    }
+}
+
 /// A yield to a session whose branch isn't known.
 fn behind(session: &str) -> Signal {
     Signal {
@@ -494,27 +554,62 @@ fn a_hint_that_is_too_long_is_left_out_whole() {
 }
 
 #[test]
-fn advice_names_the_branch_before_the_session() {
-    let whole = about(
-        "bob/comment-likes-and-more",
-        &format!("auto-{}", "0123456789".repeat(4)),
-    );
-    let alone = Signal {
-        other: None,
+fn another_session_is_shown_by_what_tells_it_apart() {
+    let (branch, title, id) = (Some("fix-login"), Some("Fix login bug"), Some("3e0cfe72"));
+    for (branch, title, id, shared, shown) in [
+        (branch, title, id, false, "fix-login (\"Fix login bug\")"),
+        (branch, title, id, true, "fix-login (\"Fix login bug\")"),
+        (branch, None, id, false, "fix-login"),
+        (branch, None, id, true, "fix-login (session 3e0cfe72)"),
+        (None, title, id, false, "\"Fix login bug\""),
+        (None, None, id, false, "session 3e0cfe72"),
+        (None, None, None, false, "Another session"),
+    ] {
+        let who = Who {
+            branch,
+            title,
+            id,
+            shared,
+        };
+        assert_eq!(who.to_string(), shown);
+    }
+}
+
+#[test]
+fn a_title_is_one_quoted_line_whatever_it_holds() {
+    let said = Signal {
+        title: Some(format!("a\nb\u{1b}[2J{}", "x".repeat(400))),
         ..bob()
     };
-    for (signal, says) in [
-        (
-            at(7, 7, bob()),
-            "bob/pinned (session auto-31c3) is ahead of you in line on src/lib.rs line 7.",
-        ),
-        // A full session id and branch leave the instruction whole.
-        (whole, "and can build on it."),
-        (alone, "bob/pinned is ahead of you"),
-    ] {
-        let text = advised(&[signal]);
-        assert!(text.contains(says), "{text}");
+    let text = advised(&[at(7, 7, said)]);
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(
+        !text.contains('\u{1b}') && text.contains("in line on"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_session_is_told_by_its_branch_only_where_that_is_safe_and_its_own() {
+    let to = |branch: &str, shared| {
+        let text = advised(&[Signal {
+            shared,
+            ..at(3, 5, met(branch, "3e0cfe72"))
+        }]);
+        let (_, to) = text.split_once("substate tell ").unwrap();
+        to.split(' ').next().unwrap().to_owned()
+    };
+    assert_eq!(to("alice/fix-login", false), "alice/fix-login");
+    assert_eq!(to("alice/fix-login", true), "3e0cfe72");
+    for unsafe_in_a_shell in ["a;reboot", "$(reboot)", "a`b`", "a'b", "-rf"] {
+        assert_eq!(to(unsafe_in_a_shell, false), "3e0cfe72");
     }
+}
+
+#[test]
+fn a_long_branch_leaves_the_instruction_whole() {
+    let text = advised(&[about(&"b".repeat(200), &"0123456789".repeat(4))]);
+    assert!(text.contains("and can build on it."), "{text}");
 }
 
 #[test]
@@ -523,7 +618,7 @@ fn a_branch_built_on_one_that_changed_is_told_to_rebase() {
         rebase: true,
         ..bob()
     }]);
-    assert!(text.contains("bob/pinned (session auto-31c3) changed since you built on it"));
+    assert!(text.contains("bob/pinned changed since you built on it"));
     assert!(text.contains("Rebase onto its branch as it is now"));
 }
 
@@ -545,7 +640,7 @@ fn a_repeat_on_another_wake_is_taken_as_read_unsaid() {
     let batch = told(11, vec![], &[repeat, carol()]);
     let (text, display) = wake(batch.clone(), false).unwrap();
     assert_eq!(text.lines().count(), 1, "{text}");
-    assert!(text.contains("carol/series (session auto-77aa) is ahead"));
+    assert!(text.contains("carol/series is ahead"));
     assert_eq!(display, batch);
 }
 
@@ -564,7 +659,7 @@ fn a_yield_to_a_pushed_branch_says_to_build_on_it() {
         pushed: true,
         ..bob()
     }]);
-    let says = "bob/pinned (session auto-31c3) is ahead of you in line on src/lib.rs lines 3–4, \
+    let says = "bob/pinned is ahead of you in line on src/lib.rs lines 3–4, \
                 and its branch is pushed. If your CI can land a branch on top of another, \
                 build on it now";
     assert!(text.contains(says), "{text}");
@@ -626,7 +721,7 @@ fn a_session_already_waiting_is_not_woken_to_wait_on() {
 fn a_session_already_waiting_reads_who_else_is_ahead() {
     let batch = told(11, vec![], &waiting());
     let (read, _) = wake_with(batch, false, true, &|_, _| None).unwrap();
-    assert!(read.contains("carol/series (session auto-77aa) is ahead"));
+    assert!(read.contains("carol/series is ahead"));
 }
 
 #[test]
@@ -638,16 +733,16 @@ fn the_wake_that_frees_a_waiting_session_says_the_rest_too() {
         ..signal(Advice::Resume)
     };
     let text = text(told(12, vec![], &[ahead, freed, last]));
-    assert!(text.contains("carol/series (session auto-77aa) is ahead"));
+    assert!(text.contains("carol/series is ahead"));
     assert!(text.contains("src/main.rs") && text.contains("src/web.rs"));
 }
 
 #[test]
 fn one_listener_prints_a_message_to_two_of_its_sessions_once() {
     let mut printed = vec![];
-    let told = "carol (session c) tells you: limits are 10 a day\n";
-    let ahead = "carol/series (session c) is ahead of you\n";
-    let mut say = |to: &str, text: &str| news(&for_session(Some(to), to, text), &mut printed);
+    let told = "carol tells you: limits are 10 a day\n";
+    let ahead = "carol/series is ahead of you\n";
+    let mut say = |to: &str, text: &str| news(&for_worktree(Some(to), to, text), &mut printed);
     assert!(say("alice/a", told));
     assert!(!say("alice/b", told));
     // Advice is each session's own to act on, even when it reads the same.
@@ -661,6 +756,8 @@ fn a_message_from_another_session_is_shown_as_said() {
         position: 5,
         from: "carol".into(),
         branch: Some("carol/reactions".into()),
+        title: Some("Add reactions".into()),
+        shared: false,
         text: "I push the Reaction type first; build on it".into(),
     };
     let batch = batch(vec![keys::Notice {
@@ -668,7 +765,45 @@ fn a_message_from_another_session_is_shown_as_said() {
         ..key("substate/sessions/bob/messages", "message")
     }]);
     let (text, display) = wake(batch.clone(), false).unwrap();
-    let says = format!("carol/reactions (session carol) tells you: {}", said.text);
+    let says = format!(
+        "carol/reactions (\"Add reactions\") tells you: {}",
+        said.text
+    );
     assert!(text.contains(&says), "{text}");
     assert_eq!(display, batch);
+}
+
+#[test]
+fn advice_names_the_issue_before_the_branch() {
+    let named = Signal {
+        issue: Some("ENG-57".into()),
+        ..bob()
+    };
+    let text = advised(&[at(7, 7, named)]);
+    let says = "ENG-57 on bob/pinned is ahead of you in line on src/lib.rs line 7.";
+    assert!(text.starts_with(says), "{text}");
+}
+
+#[test]
+fn an_issue_leaves_the_instruction_whole() {
+    let long = Signal {
+        issue: Some("ABCDEFGHIJ-1234567".into()),
+        ..about(&"b".repeat(64), &format!("auto-{}", "0123456789".repeat(4)))
+    };
+    let text = advised(&[at(7, 7, long)]);
+    assert!(text.contains("and can build on it."), "{text}");
+}
+
+#[test]
+fn one_on_an_issue_others_have_is_told_who() {
+    let line =
+        substate_client::output::same_issue("ENG-42", "3e0cfe72", &["bob".into(), "carol".into()]);
+    assert!(
+        line.starts_with("Also working on ENG-42: bob and carol."),
+        "{line}"
+    );
+    assert!(
+        line.ends_with("substate read substate/sessions/3e0cfe72"),
+        "{line}"
+    );
 }

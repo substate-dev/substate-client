@@ -39,9 +39,11 @@ enum QueueFailure {
     Unknown,
 }
 
-fn enqueue(thread: &str, session: &str) -> Result<(), QueueFailure> {
+fn enqueue(thread: &str) -> Result<(), QueueFailure> {
+    let here = env::current_dir().map_err(|_| QueueFailure::Unknown)?;
     let message = format!(
-        "Substate update for {session}. Use the registered worktree and Substate home. Run substate watch --now --session {session}, act on current advice, and rearm substate watch --session {session} in the background even when idle or the read is empty. Never restart an explicitly retired session."
+        "Substate update for your session in {}. There, with the same Substate home, run substate watch --now, act on current advice, and rearm substate watch in the background even when idle or the read is empty. Never restart an explicitly retired session.",
+        here.display()
     );
     let output = Command::new("codex")
         .args(["queue", "--thread", thread, "--message", &message])
@@ -74,20 +76,15 @@ fn usable(thread: &str) -> bool {
 /// Handle `watch` and `watch --now` inside Codex Desktop. False leaves the
 /// command to the ordinary listener.
 pub fn intercept(args: &[&str], line: Option<Line>) -> io::Result<bool> {
-    let (now, session) = match args {
-        ["watch"] => (false, None),
-        ["watch", "--now"] => (true, None),
-        ["watch", "--session", name] => (false, Some(*name)),
-        ["watch", "--now", "--session", name] => (true, Some(*name)),
+    let now = match args {
+        ["watch"] => false,
+        ["watch", "--now"] => true,
         _ => return Ok(false),
     };
     let Ok(thread) = env::var("CODEX_THREAD_ID") else {
         return Ok(false);
     };
-    let session = match session {
-        Some(name) => name.to_owned(),
-        None => identity::default_session()?.0,
-    };
+    let session = identity::default_session()?.0;
     let home = Home::private()?;
     if now {
         return if valid(&thread) {
@@ -118,9 +115,9 @@ fn load(home: &Home, thread: &str, session: &str) -> io::Result<(fs::File, PathB
         Ok(bytes) => {
             let (owner, q): (String, Pending) = serde_json::from_slice(&bytes)?;
             if owner != session {
-                return Err(io::Error::other(format!(
-                    "read the other session's wake first: substate watch --now --session {owner}"
-                )));
+                return Err(io::Error::other(
+                    "this thread's session in another worktree has a wake to read first: run substate watch --now there",
+                ));
             }
             q
         }
@@ -259,21 +256,21 @@ fn wait_and_queue(
                 state.unlock()?;
                 continue;
             }
-            let failure = match queue.offer(pos, || enqueue(thread, session)) {
+            let failure = match queue.offer(pos, || enqueue(thread)) {
                 Ok(sent) => return Ok(sent.map(|_| pos)),
                 Err(failure) => failure,
             };
             state.unlock()?;
             let _ = crate::reminder(session, pos, Event::QueueFailed);
             if matches!(failure, QueueFailure::Unknown) {
-                return Err(io::Error::other(format!(
-                    "Could not confirm the Codex reminder. Run substate watch --now --session {session} and rearm substate watch --session {session} in the open thread."
-                )));
+                return Err(io::Error::other(
+                    "Could not confirm the Codex reminder. Run substate watch --now and rearm substate watch in the open thread.",
+                ));
             }
             rejected_turn = Some(turn);
             let _ = writeln!(
                 io::stderr(),
-                "Codex thread unloaded. Waiting for the next completed turn. To check now, run substate watch --now --session {session}."
+                "Codex thread unloaded. Waiting for the next completed turn. To check now, run substate watch --now."
             );
         }
     }

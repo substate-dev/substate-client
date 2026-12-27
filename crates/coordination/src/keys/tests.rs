@@ -370,6 +370,8 @@ fn a_message_wakes_only_the_session_it_is_for() {
         position: 1,
         from: "a".into(),
         branch: None,
+        title: None,
+        shared: false,
         text: LINE.into(),
     };
     let heard = &told.notices("b")[0];
@@ -389,7 +391,7 @@ fn a_message_is_heard_once_whatever_comes_after_it() {
 #[test]
 fn a_message_that_cannot_be_delivered_is_refused() {
     for (to, text, reason) in [
-        ("zz", "hello", "no active session has that name"),
+        ("zz", "hello", "no active session is on that branch"),
         ("a", "hello", "a session cannot tell itself"),
         (
             "b",
@@ -399,6 +401,52 @@ fn a_message_that_cannot_be_delivered_is_refused() {
     ] {
         assert_eq!(board().refuses("a", tell(to, text)), reason);
     }
+}
+
+/// `b` and `c` at work on these branches, `c` with a title.
+fn on_branches(b: &str, c: &str) -> Board {
+    let mut titled = work().and("src/ab", Unknown).branch(c);
+    titled.task_title = Some("Fix login bug".into());
+    board()
+        .with("b", work().and("src/a", Unknown).branch(b))
+        .with("c", titled)
+}
+
+#[test]
+fn a_message_finds_its_session_by_the_branch_it_is_on() {
+    let told = on_branches("alice/Login", "billing").does("a", tell("alice/Login", LINE));
+    assert_eq!(told.answer[0].key, "substate/sessions/b/messages");
+}
+
+#[test]
+fn a_session_that_left_a_branch_is_found_by_its_key_alone() {
+    let moved = on_branches("alice/next", "billing");
+    assert_eq!(
+        moved.refuses("a", tell("alice/Login", LINE)),
+        "no active session is on that branch"
+    );
+    assert_eq!(moved.does("a", tell("b", LINE)).told("b").len(), 1);
+}
+
+#[test]
+fn a_branch_two_sessions_share_names_neither() {
+    let shared = on_branches("login", "login");
+    let why = shared.refuses("a", tell("login", LINE));
+    assert!(
+        why.starts_with("several sessions are on that branch"),
+        "{why}"
+    );
+    assert_eq!(shared.does("a", tell("c", LINE)).told("c").len(), 1);
+}
+
+#[test]
+fn a_message_says_its_senders_branch_and_title() {
+    let heard = on_branches("login", "billing").does("c", tell("b", LINE));
+    let said = heard.notices("b").remove(0).messages.remove(0);
+    assert_eq!(
+        (said.branch.as_deref(), said.title.as_deref()),
+        (Some("billing"), Some("Fix login bug"))
+    );
 }
 
 #[test]

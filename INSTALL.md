@@ -102,7 +102,7 @@ On Linux, use `sha256sum -c` for the first line.
 
 ## Remove the client
 
-1. In each worktree, run `substate end --session NAME`, then
+1. In each worktree, run `substate end`, then
    `substate daemon stop`.
 2. [Revoke the device](https://substate.dev/docs#onboarding-disconnect-a-computer)
    on the dashboard. Deleting the executable leaves its pairing valid.

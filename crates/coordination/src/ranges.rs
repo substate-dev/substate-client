@@ -119,6 +119,24 @@ impl Ranges {
         })
     }
 
+    /// The lines both cover, as maximal runs, and whether these covered
+    /// some of them last.
+    pub(super) fn crossing(&self, other: &Self) -> (Vec<Lines>, bool) {
+        let mut runs = Vec::<Lines>::new();
+        let mut newest = (0, 0);
+        for lines in Self::segments([self, other].into_iter()) {
+            let Some(ages) = self.first(lines.start).zip(other.first(lines.start)) else {
+                continue;
+            };
+            newest = (newest.0.max(ages.0), newest.1.max(ages.1));
+            match runs.last_mut() {
+                Some(run) if run.end.checked_add(1) == Some(lines.start) => run.end = lines.end,
+                _ => runs.push(lines),
+            }
+        }
+        (runs, newest.0 > newest.1)
+    }
+
     pub(super) fn overlaps(&self, other: &Self) -> bool {
         // Any intersection begins at the start of one of the two runs.
         let starts_inside = |a: &Self, b: &Self| {

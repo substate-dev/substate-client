@@ -374,3 +374,72 @@ fn dropping_one_scope_gives_up_its_keys_and_keeps_the_rest() {
     assert_eq!(dropped.refuses("a", set("master", "x")), SOURCE_SETS);
     assert_eq!(free.value("land/topic"), Some("mine".into()));
 }
+
+/// `a` and `b` on branches named for issues, with this repository's prefix.
+fn issues(branches: [&str; 2]) -> Board {
+    let [a, b] = branches.map(|branch| work().branch(branch));
+    board()
+        .with("a", a.named("a"))
+        .with("b", b.named("b"))
+        .sets("a", "substate/issues", json!(["ENG"]))
+        .next(Store::reflect_sessions)
+}
+
+fn issue_of(board: &Board, session: &str) -> [Json; 2] {
+    let value = board
+        .value(&format!("substate/sessions/{session}"))
+        .unwrap();
+    ["issue", "same_issue"].map(|field| value[field].clone())
+}
+
+#[test]
+fn a_sessions_key_names_who_else_has_its_branchs_issue() {
+    let same = issues(["eng-42-login", "sam/ENG-42"]);
+    assert_eq!(issue_of(&same, "a"), [json!("ENG-42"), json!(["b"])]);
+}
+
+#[test]
+fn a_session_alone_on_its_issue_has_no_one_beside_it() {
+    let apart = issues(["eng-42-login", "eng-57"]);
+    assert_eq!(issue_of(&apart, "b"), [json!("ENG-57"), Json::Null]);
+}
+
+#[test]
+fn a_session_without_an_issue_says_nothing_of_one() {
+    let value = issues(["utf-8-names", "login"])
+        .value("substate/sessions/a")
+        .unwrap();
+    assert!(value.get("issue").is_none() && value.get("same_issue").is_none());
+}
+
+#[test]
+fn an_issue_follows_the_branch_as_it_switches() {
+    let switched = issues(["eng-42", "login"])
+        .with("a", work().branch("eng-57").named("a"))
+        .next(Store::reflect_sessions);
+    assert_eq!(issue_of(&switched, "a")[0], "ENG-57");
+}
+
+#[test]
+fn the_issue_a_session_named_goes_before_its_branchs() {
+    let named = WorkingSet {
+        issue: Some("OPS-7".into()),
+        ..work().branch("eng-42").named("a")
+    };
+    let board = issues(["eng-42", "login"]);
+    let board = board.with("a", named).next(Store::reflect_sessions);
+    assert_eq!(issue_of(&board, "a")[0], "OPS-7");
+}
+
+#[test]
+fn a_disconnected_tracker_leaves_its_prefix() {
+    let connected = issues(["eng-42", "login"]).reported(
+        "linear",
+        &["issue/linear/**"],
+        &[("issue/linear/1", report("started"))],
+    );
+    let gone = connected.reported("linear", &[], &[]);
+    let gone = gone.next(Store::reflect_sessions);
+    assert_eq!(gone.value("issue/linear/1"), None);
+    assert_eq!(issue_of(&gone, "a")[0], "ENG-42");
+}

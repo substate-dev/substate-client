@@ -832,7 +832,7 @@ impl<S: Connection> Daemon<'_, S> {
             let reply = if others.is_empty() {
                 Reply::Done
             } else {
-                Reply::Text(output::beside(&sub.id.0, &others))
+                Reply::Text(output::beside(&others))
             };
             let _ = send(&peer.stream, &reply);
             return Ok(false);
@@ -1051,11 +1051,12 @@ impl<S: Connection> Daemon<'_, S> {
         sub.comments = news.heard;
         if sub.labelled {
             // One listener for several sessions says which work each wake is for.
-            let branch = session
+            let at = session
                 .binding
                 .as_ref()
-                .and_then(|b| self.live.branch(&b.root));
-            text = output::for_session(branch, &id.0, &text);
+                .map(|b| (self.live.branch(&b.root), b.root.display().to_string()));
+            let (branch, root) = at.unwrap_or_else(|| (None, id.0.clone()));
+            text = output::for_worktree(branch, &root, &text);
         }
         let session = self.state.sessions.get_mut(id).expect("registered session");
         if session.expected.replace(batch.position) != Some(batch.position) {

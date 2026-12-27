@@ -14,6 +14,7 @@ pub fn work() -> WorkingSet {
         task_title: None,
         session_name: None,
         doing: None,
+        issue: None,
         tool: None,
         tool_session: None,
         insertions: BTreeMap::new(),

@@ -5,13 +5,14 @@ pub mod sessions;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use substate_protocol::issues::{self, Prefixes};
 use substate_protocol::keys::{
     ADVICE, About, BUILT_IN_SOURCE, BuiltIn, Deploy, EXPIRY_SOURCE, Json, Kind, MAX_RULES,
     MESSAGES, Message, NOTES, Notice, Operation, RULE_SOURCE, Record, SESSIONS, Source, Writer,
     built_in_key, is_pattern, session_key, watches,
 };
 use substate_protocol::state::{Outcome, Rollout};
-use substate_protocol::{SessionId, Told, WorkingSet};
+use substate_protocol::{SessionId, Signal, Told, WorkingSet};
 
 /// How many things a session's advice or notes key keeps, newest last.
 const TOLD: usize = 20;
@@ -98,6 +99,16 @@ fn custom(value: Json, commit: Option<String>) -> Value {
         detail: None,
         link: None,
     }
+}
+
+/// The work of the session a signal names, as it is now.
+fn named_by<'a>(signal: &Signal, ctx: &Context<'a>) -> Option<&'a WorkingSet> {
+    let name = signal.other.as_deref()?;
+    let mut active = ctx.active.iter();
+    let (_, work) = active.find(|(id, work)| {
+        sessions::word(&work.handle(id)) == name && work.branch == signal.branch
+    })?;
+    Some(work)
 }
 
 /// Whether any of these names or patterns watches the key.
@@ -344,10 +355,10 @@ impl Store {
     /// of them. Any other key people set stays: a conditional set names its version, which must not
     /// come around again.
     pub fn forget(&mut self, until: u64) {
-        use substate_protocol::keys::{built_in, role_definition};
+        use substate_protocol::keys::{built_in, people_set};
         let owners = &self.owners;
         self.entries.retain(|key, entry| {
-            let ours = built_in(key) && role_definition(key).is_none();
+            let ours = built_in(key) && !people_set(key);
             let owned = owners.keys().any(|scope| watches(scope, key));
             let expired = entry.source.kind == Writer::Service && entry.source.id == EXPIRY_SOURCE;
             !entry.cleared() || entry.source.at > until || !(ours || owned || expired)
@@ -841,7 +852,16 @@ impl Store {
     /// latest few. A session with no key of its own is told nothing.
     pub fn tell(&mut self, told: BTreeMap<SessionId, Vec<Told>>, ctx: &Context<'_>) {
         let names = sessions::names(ctx.active);
-        for (id, entries) in told {
+        let prefixes = self.prefixes();
+        for (id, mut entries) in told {
+            for entry in &mut entries {
+                if let Told::Advice(signal) = entry {
+                    let work = named_by(signal, ctx);
+                    signal.issue = work.and_then(|work| issues::of(work, &prefixes));
+                    signal.title = work.and_then(|work| work.task_title.clone());
+                    signal.shared = work.is_some_and(|work| sessions::shares(work, ctx.active));
+                }
+            }
             let Some(name) = names.get(&id) else {
                 continue;
             };
@@ -877,6 +897,18 @@ impl Store {
         }
     }
 
+    /// The prefixes of this repository's issues.
+    #[must_use]
+    pub fn prefixes(&self) -> Prefixes {
+        let entry = self.entries.get(issues::PREFIXES);
+        Prefixes::of(entry.map(
+            |Entry {
+                 value: Value::Custom { value, .. },
+                 ..
+             }| value,
+        ))
+    }
+
     /// Keep a line one session tells another in the recipient's
     /// `substate/sessions/NAME/messages`, which wakes it once. It keeps the
     /// latest few.
@@ -889,15 +921,13 @@ impl Store {
     ) -> Result<Vec<Record>, &'static str> {
         let names = sessions::names(ctx.active);
         let sender = names.get(from).ok_or("inactive session")?.clone();
-        let recipient = names
-            .iter()
-            .find(|(_, name)| name.as_str() == to)
-            .map(|(id, _)| (*id).clone())
-            .ok_or("no active session has that name")?;
+        let work = &ctx.active[from];
+        let (recipient, to) = sessions::find(&names, ctx.active, to)?;
+        let recipient = recipient.clone();
         if recipient == *from {
             return Err("a session cannot tell itself");
         }
-        let key = session_key(to, MESSAGES);
+        let key = session_key(&to, MESSAGES);
         let mut list: Vec<Message> = match self.entries.get(&key).map(|entry| &entry.value) {
             Some(Value::Custom { value, .. }) => Message::list(value),
             _ => Vec::new(),
@@ -905,7 +935,9 @@ impl Store {
         list.push(Message {
             position: ctx.position,
             from: sender,
-            branch: ctx.active.get(from).and_then(|work| work.branch.clone()),
+            branch: work.branch.clone(),
+            title: work.task_title.clone(),
+            shared: sessions::shares(work, ctx.active),
             text,
         });
         let list = list.split_off(list.len().saturating_sub(TOLD));
@@ -1121,7 +1153,11 @@ impl Store {
     /// Say who is working, on what and where they meet, from the sessions
     /// active now. A session that ends has its key cleared.
     pub fn reflect_sessions(&mut self, ctx: &Context<'_>) {
-        self.reflect(SESSIONS, sessions::project(ctx.active), ctx);
+        self.reflect(
+            SESSIONS,
+            sessions::project(ctx.active, &self.prefixes()),
+            ctx,
+        );
     }
 
     /// Make the keys under `substate/FAMILY/` say exactly `current`: set the

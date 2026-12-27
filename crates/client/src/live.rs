@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use substate_client::behavior::{Link, Tracker};
+use substate_client::output;
 use substate_observation::{HunkFingerprint, LiveObserver, Worktree, new_report_id, random_id};
 use substate_protocol::{
     Advice, Audience, Doing, MachineId, PersonId, Registration, ReportId, Scope, Service,
@@ -157,12 +158,22 @@ pub struct Binding {
     // The branch it was on when it said so.
     #[serde(default)]
     doing_on: Option<String>,
+    #[serde(default)]
+    issue: Option<Issue>,
     // Only the affected binding gets a new ID when a shared snapshot is
     // relabelled. Retain the same ID on retries, even across idle periods.
     #[serde(skip)]
     revision: Option<(ReportId, ReportId)>,
     #[serde(skip)]
     run: Activity,
+}
+
+/// The issue a session said it works on, and the branch it was on then: none
+/// before it has one, and then the first it is seen on.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Issue {
+    id: String,
+    on: Option<String>,
 }
 
 #[derive(Default)]
@@ -196,11 +207,27 @@ impl Binding {
         if let Some(name) = &update.repository_name {
             next.repository_name = Some(name.clone());
         }
-        if next != self.labels {
+        // The last observation can be from before a switch just made.
+        let issue = update.issue.as_deref().map_or_else(
+            || self.issue.clone(),
+            |id| {
+                let on = substate_observation::branch(&self.root).ok().flatten();
+                substate_protocol::issues::parse(id).map(|id| Issue { id, on })
+            },
+        );
+        if next != self.labels || issue != self.issue {
             self.relabelled(tree)?;
-            self.labels = next;
+            (self.labels, self.issue) = (next, issue);
         }
         Ok(())
+    }
+
+    /// The issue the session named, while the worktree is on the branch it
+    /// named it for. A rebase is on none for a while, and keeps it.
+    fn issue_on(&self, branch: Option<&str>) -> Option<String> {
+        let issue = self.issue.as_ref()?;
+        let on = issue.on.as_deref();
+        (branch.is_none() || on.is_none() || on == branch).then(|| issue.id.clone())
     }
 
     /// Take what a command said of the session.
@@ -299,12 +326,7 @@ impl Binding {
 
     // Worktrees can have several registrations. Keep the observer snapshot
     // untouched and apply presentation data only to the personal copy.
-    fn pending_report(
-        &self,
-        work: &WorkingSet,
-        default_name: Option<&str>,
-        name: &SessionId,
-    ) -> Option<WorkingSet> {
+    fn pending_report(&self, work: &WorkingSet, default_name: Option<&str>) -> Option<WorkingSet> {
         let report_id = self.report_id(work);
         if self.run.published.as_ref() == Some(report_id) {
             return None;
@@ -318,13 +340,10 @@ impl Binding {
                 .clone()
                 .or_else(|| self.labels.task_title.clone());
             report.doing.clone_from(&self.doing);
+            report.issue = self.issue_on(work.branch.as_deref());
             report.tool = tool(self.agent.as_deref()).map(|(tool, _)| tool);
             report.tool_session =
                 tool_session(self.agent.as_deref(), self.surface, self.remote.as_deref());
-            // The name given at start, for commands on the personal dashboard.
-            report.session_name = substate_protocol::validate_session_name(&name.0)
-                .is_ok()
-                .then(|| name.0.clone());
             report.repository_name = self
                 .labels
                 .repository_name
@@ -337,6 +356,7 @@ impl Binding {
             report.task_title = None;
             report.session_name = None;
             report.doing = None;
+            report.issue = None;
             report.tool = None;
             report.tool_session = None;
         }
@@ -465,9 +485,18 @@ impl Binding {
         }
     }
 
-    /// The other agents' sessions at work in this one's checkout: the name
-    /// and title of each.
-    pub fn beside(state: &State, id: &SessionId, now: Duration) -> Vec<(String, Option<String>)> {
+    /// The session as others are shown it where its branch doesn't say: by
+    /// its title, or else the ID its key goes by.
+    pub fn shown(&self) -> output::Who<'_> {
+        output::Who {
+            title: self.title(),
+            id: Some(self.actor.session.short()),
+            ..output::Who::default()
+        }
+    }
+
+    /// The other agents' sessions at work in this one's checkout, as shown.
+    pub fn beside(state: &State, id: &SessionId, now: Duration) -> Vec<String> {
         let Some(mine) = state.sessions.get(id).and_then(|s| s.binding.as_ref()) else {
             return vec![];
         };
@@ -476,7 +505,7 @@ impl Binding {
             .filter_map(|(other, s)| Some((other, s.binding.as_ref()?)))
             .filter(|(other, b)| *other != id && !b.ending() && b.root == mine.root)
             .filter(|(_, b)| b.agent.is_none() || b.agent != mine.agent)
-            .map(|(other, b)| (other.0.clone(), b.title().map(str::to_owned)))
+            .map(|(_, b)| b.shown().to_string())
             .collect()
     }
 
@@ -786,7 +815,7 @@ impl Live {
             return Err("expected a session name of 1 to 128 bytes");
         }
         if state.scope.is_none() && !action.starts() {
-            return Err("run substate start --session NAME to opt in this repository");
+            return Err("run substate start to opt in this repository");
         }
         let (root, repository) = git_setup::discover(dir)?;
         state.check_repository(&repository)?;
@@ -849,6 +878,7 @@ impl Live {
             tool_title: None,
             doing: None,
             doing_on: None,
+            issue: None,
             revision: None,
             run: Activity {
                 starting: true,
@@ -1067,6 +1097,10 @@ impl Live {
             let Some(work) = &tree.last else { continue };
             b.run.starting = false;
             self.opting_in = false;
+            if let Some(issue) = b.issue.as_mut().filter(|issue| issue.on.is_none()) {
+                issue.on.clone_from(&work.branch);
+                dirty |= issue.on.is_some();
+            }
             if b.switched(work.branch.as_deref()) {
                 dirty |= b.moved_on(Some(tree));
             }
@@ -1085,22 +1119,22 @@ impl Live {
             if now < b.run.retry || calls.busy(&b.actor) {
                 continue;
             }
-            let answer =
-                if let Some(report) = b.pending_report(work, tree.default_name.as_deref(), id) {
-                    let rescan = tree.observer.last_was_recovery();
-                    b.publish(calls, report, rescan)
-                } else if b.offline() {
-                    // Probe only after a failed exchange. A healthy connection
-                    // never needs a timer to check for work.
-                    let after = session.cursor;
-                    calls.ask(
-                        &b.actor,
-                        move |service, actor| service.wait(actor, after).map(drop),
-                        Answer::Probed,
-                    )
-                } else {
-                    continue;
-                };
+            let answer = if let Some(report) = b.pending_report(work, tree.default_name.as_deref())
+            {
+                let rescan = tree.observer.last_was_recovery();
+                b.publish(calls, report, rescan)
+            } else if b.offline() {
+                // Probe only after a failed exchange. A healthy connection
+                // never needs a timer to check for work.
+                let after = session.cursor;
+                calls.ask(
+                    &b.actor,
+                    move |service, actor| service.wait(actor, after).map(drop),
+                    Answer::Probed,
+                )
+            } else {
+                continue;
+            };
             if let Some(answer) = answer {
                 b.answered(answer, Some(tree), trace, id, now);
             }
@@ -1126,10 +1160,12 @@ fn bound(
         labels: Labels {
             task_title: Some("Personal title".into()),
             repository_name: Some("private-name".into()),
+            issue: None,
         },
         tool_title: None,
         doing: None,
         doing_on: None,
+        issue: None,
         revision,
         run: Activity::default(),
     }
@@ -1149,7 +1185,7 @@ fn saying(said: impl IntoIterator<Item = Said>) -> Binding {
 #[cfg(test)]
 fn reported(binding: &Binding) -> WorkingSet {
     let work = &substate_client::fixture::Scenario::login().steps[0].work;
-    let report = binding.pending_report(work, None, &SessionId("login".into()));
+    let report = binding.pending_report(work, None);
     report.unwrap()
 }
 
@@ -1264,6 +1300,18 @@ fn a_session_switches_only_as_it_goes_on_to_another_branch() {
     assert_eq!(switched, [false, false, false, true]);
 }
 
+#[test]
+fn a_named_issue_holds_on_the_branch_it_was_named_for() {
+    let mut binding = saying([]);
+    binding.issue = Some(Issue {
+        id: "ENG-42".into(),
+        on: Some("fix".into()),
+    });
+    // On its branch, in a rebase, and on another.
+    let seen = [Some("fix"), None, Some("next")].map(|branch| binding.issue_on(branch).is_some());
+    assert_eq!(seen, [true, true, false]);
+}
+
 /// One whose first work is reported under another ID, and that work.
 #[cfg(test)]
 fn renamed() -> (Binding, WorkingSet) {
@@ -1278,9 +1326,9 @@ fn a_retry_reports_the_same_until_it_is_published() {
     let (mut binding, work) = renamed();
     let [first, retry] = [(); 2].map(|()| reported(&binding));
     binding.run.published = Some(first.report.clone());
-    let published = binding.pending_report(&work, None, &SessionId("login".into()));
+    let published = binding.pending_report(&work, None);
     assert_eq!(first.report.0, "renamed");
-    assert_eq!(first.session_name.as_deref(), Some("login"));
+    assert_eq!(first.session_name, None);
     assert_eq!(first.checkout, binding.checkout);
     assert_eq!((retry, published), (first, None));
 }
@@ -1305,8 +1353,7 @@ fn a_tools_own_name_for_a_session_goes_before_the_given_one() {
 #[cfg(test)]
 fn public(mut binding: Binding, work: &WorkingSet) -> WorkingSet {
     binding.actor.scope.audience = Audience::PublicUpstream;
-    let name = SessionId("login".into());
-    let report = binding.pending_report(work, Some("owner/repo"), &name);
+    let report = binding.pending_report(work, Some("owner/repo"));
     report.unwrap()
 }
 
@@ -1334,6 +1381,16 @@ fn nothing_personal_is_reported_to_a_public_scope() {
             && public.tool.is_none()
             && public.tool_session.is_none()
     );
+}
+
+#[test]
+fn a_named_issue_is_kept_from_a_public_scope() {
+    let (mut binding, work) = renamed();
+    binding.issue = Some(Issue {
+        id: "ENG-42".into(),
+        on: None,
+    });
+    assert_eq!(public(binding, &work).issue, None);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Who goes first on the same lines, and who is told what as that changes.
 mod advice;
 mod copies;
+mod early;
 mod reconnect;
 mod whole_file;
 
@@ -237,7 +238,8 @@ fn both_editing() -> Team {
 
 #[test]
 fn editing_alone_orders_no_one() {
-    assert_eq!(both_editing().told(), pair(Note));
+    let told = [on("a", Note, 5..=8), on("b", Note, 5..=8)];
+    assert_eq!(both_editing().told(), told);
 }
 
 #[test]

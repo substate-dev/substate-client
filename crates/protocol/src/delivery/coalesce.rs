@@ -16,9 +16,12 @@ pub fn coalesce(signals: Vec<Signal>) -> Vec<Signal> {
     for signal in signals.into_iter().rev() {
         let path = paths.entry(signal.path.clone()).or_default();
         if signal.advice == Advice::Note {
-            // A note is independent of the order on disputed lines.
-            if !path.note {
-                path.note = true;
+            // A note is independent of the order on disputed lines, but an
+            // early one is over once there is an order. One change can note
+            // several lines and sessions.
+            let over = signal.early && path.latest.is_some();
+            let latest = path.notes[usize::from(signal.early)].get_or_insert(signal.position);
+            if *latest == signal.position && !over {
                 kept.push(signal);
             }
             continue;
@@ -53,7 +56,8 @@ pub fn coalesce(signals: Vec<Signal>) -> Vec<Signal> {
 struct PathState {
     latest: Option<u64>,
     warning: Option<u64>,
-    note: bool,
+    /// Where the latest quiet and the latest early notes are.
+    notes: [Option<u64>; 2],
     remaining: Option<BTreeMap<u32, u32>>,
 }
 
@@ -107,6 +111,10 @@ mod tests {
             rebase: false,
             pushed: false,
             waiting: false,
+            early: false,
+            title: None,
+            shared: false,
+            issue: None,
             build_on: None,
         }
     }
@@ -173,5 +181,26 @@ mod tests {
             ]),
             [note, resume]
         );
+    }
+
+    /// Two early notes on a path, then a quiet one.
+    fn noted() -> Vec<Signal> {
+        let early = |span| Signal {
+            early: true,
+            ..signal(1, Note, Some(span))
+        };
+        vec![early((1, 2)), early((5, 6)), signal(2, Note, None)]
+    }
+
+    #[test]
+    fn a_later_quiet_note_leaves_an_early_one() {
+        assert_eq!(coalesce(noted()), noted());
+    }
+
+    #[test]
+    fn an_order_ends_an_early_note() {
+        let ahead = signal(3, Yield, Some((1, 2)));
+        let ordered = noted().into_iter().chain([ahead.clone()]).collect();
+        assert_eq!(coalesce(ordered), [signal(2, Note, None), ahead]);
     }
 }

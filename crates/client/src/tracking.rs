@@ -62,16 +62,9 @@ fn current() -> io::Result<(Home, RepositoryId)> {
 pub fn track() -> io::Result<()> {
     let (home, repository) = current()?;
     record(&home, &repository, TRACKED)?;
-    // Without a login, sessions are local and start names them itself: a
-    // named start would ask for a login.
-    let start = if substate_client::remote::configured(home.path())? {
-        "substate start --session NAME"
-    } else {
-        "substate start"
-    };
     writeln!(
         io::stdout(),
-        "Tracking this repository. Run {start} to begin."
+        "Tracking this repository. Run substate start to begin."
     )?;
     offer(&home)
 }

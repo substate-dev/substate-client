@@ -77,6 +77,12 @@ pub struct Message {
     /// The branch the sender was on, which says whose work it speaks for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The sender's title, if it shares one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Others are on the sender's branch too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
     pub text: String,
 }
 
@@ -363,8 +369,7 @@ pub fn watches(pattern: &str, key: &str) -> bool {
     parts.next().is_none()
 }
 
-/// The role a key defines: `substate/roles/NAME`, the one built-in key
-/// people set. Substate writes `substate/roles/NAME/work` beside it.
+/// The role a key defines: `substate/roles/NAME`. Substate writes `substate/roles/NAME/work` beside it.
 #[must_use]
 pub fn role_definition(key: &str) -> Option<&str> {
     let name = in_family(key, ROLES)?;
@@ -392,9 +397,16 @@ fn session_of<'a>(key: &'a str, part: &str) -> Option<&'a str> {
     (!name.is_empty() && !name.contains('/')).then_some(name)
 }
 
-/// Substate's own root, which nobody sets but a role's definition.
+/// The built-in keys people set: what each role waits on, and the prefixes
+/// of the repository's issues.
+#[must_use]
+pub fn people_set(key: &str) -> bool {
+    role_definition(key).is_some() || key == crate::issues::PREFIXES
+}
+
+/// Substate's own root, which nobody sets but for `people_set`.
 fn reserved(key: &str) -> bool {
-    built_in(key) && role_definition(key).is_none()
+    built_in(key) && !people_set(key)
 }
 
 /// What a key holds. Crates without their own JSON dependency name it through here.
@@ -512,6 +524,11 @@ impl Operation {
                         )?;
                     definition.validate()?;
                 }
+                if key == crate::issues::PREFIXES && !value.is_null() {
+                    let listed: crate::issues::Prefixes = serde_json::from_value(value.clone())
+                        .map_err(|_| "issue prefixes are a list such as [\"ENG\"]")?;
+                    listed.validate()?;
+                }
                 if commit.as_deref().is_some_and(|id| !valid_commit(id)) {
                     return Err("invalid commit");
                 }
@@ -523,9 +540,7 @@ impl Operation {
                 Ok(())
             }
             Self::Tell { to, text } => {
-                if !word(to) {
-                    return Err("invalid session");
-                }
+                crate::validate_branch(to).map_err(|_| "invalid session")?;
                 if text.trim().is_empty() || !one_line(text, MAX_MESSAGE) {
                     return Err("a message is one line of up to 400 characters");
                 }
@@ -735,7 +750,7 @@ fn one_pattern_grammar() {
 }
 
 #[test]
-fn a_role_is_the_one_built_in_key_people_set() {
+fn people_set_roles_and_issue_prefixes_and_no_other_built_in_key() {
     use serde_json::json;
     let fixer = json!({"key": "substate/health/main", "is": "red"});
     for (key, value, valid) in [
@@ -749,6 +764,10 @@ fn a_role_is_the_one_built_in_key_people_set() {
         ("substate/roles/fixer", json!("red"), false),
         ("substate/roles/fixer/work", fixer.clone(), false),
         ("substate/heads/main", fixer, false),
+        ("substate/issues", json!(["ENG"]), true),
+        ("substate/issues", json!(null), true),
+        ("substate/issues", json!("ENG"), false),
+        ("substate/issues", json!(["eng-"]), false),
     ] {
         assert_eq!(sets(key, value.clone()), valid, "{key} {value}");
     }

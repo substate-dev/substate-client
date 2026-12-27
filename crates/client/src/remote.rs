@@ -34,8 +34,7 @@ use substate_protocol::{
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
 /// What a write the service refused for what it holds now says.
-pub const CONFLICT: &str =
-    "key conflict. Check the current version with substate read KEY --session NAME --json";
+pub const CONFLICT: &str = "key conflict. Check the current version with substate read KEY --json";
 pub const PAIRING_DENIED: &str =
     "machine access denied. To pair again, run substate login with a fresh private SUBSTATE_HOME";
 const HOSTED: &str = "https://substate.dev";

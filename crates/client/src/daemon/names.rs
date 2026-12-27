@@ -106,13 +106,19 @@ pub(super) fn said(news: &BTreeSet<Clash>, live: &Live, state: &State) -> String
     let mut by_name = BTreeMap::<(bool, &str), BTreeSet<String>>::new();
     for clash in news {
         let other = match &clash.other {
-            Other::Branch(name) => output::work(Some(name), None),
+            Other::Branch(name) => output::Who {
+                branch: Some(name),
+                ..output::Who::default()
+            }
+            .to_string(),
             Other::Worktree(root) => {
-                let session = state
-                    .sessions
-                    .iter()
-                    .find(|(_, s)| s.binding.as_ref().is_some_and(|b| &b.root == root));
-                output::work(live.branch(root), session.map(|(id, _)| id.0.as_str()))
+                let mut bindings = state.sessions.values().filter_map(|s| s.binding.as_ref());
+                let theirs = bindings.find(|b| &b.root == root);
+                output::Who {
+                    branch: live.branch(root),
+                    ..theirs.map(crate::live::Binding::shown).unwrap_or_default()
+                }
+                .to_string()
             }
         };
         let key = (clash.removes, clash.name.as_str());
