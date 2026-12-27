@@ -20,6 +20,32 @@ pub(super) fn unique_id() -> Result<String, &'static str> {
     random_id().ok_or("cannot generate local identity")
 }
 
+const NOT_STARTED: &str = "run substate start to opt in this repository";
+
+/// A new registration for the session `id` of the worktree at `root`. Remote
+/// authenticates the person, machine and repository using its configuration.
+/// These local identifiers are never sent as authority.
+fn actor(
+    state: &State,
+    id: &SessionId,
+    root: &Path,
+    repository: substate_protocol::RepositoryId,
+) -> Result<Registration, &'static str> {
+    let person = PersonId("local".into());
+    Ok(Registration {
+        session: SessionId(match &state.run {
+            Some(run) => cloud_id(run, root, id),
+            None => unique_id()?,
+        }),
+        scope: Scope {
+            repository,
+            audience: Audience::Personal(person.clone()),
+        },
+        person,
+        machine: MachineId("local".into()),
+    })
+}
+
 /// A rebuilt container has lost its checkpoint. The run it belongs to still
 /// names the same registration, so it never waits behind its own old one.
 fn cloud_id(run: &str, root: &Path, name: &SessionId) -> String {
@@ -815,7 +841,7 @@ impl Live {
             return Err("expected a session name of 1 to 128 bytes");
         }
         if state.scope.is_none() && !action.starts() {
-            return Err("run substate start to opt in this repository");
+            return Err(NOT_STARTED);
         }
         let (root, repository) = git_setup::discover(dir)?;
         state.check_repository(&repository)?;
@@ -844,22 +870,8 @@ impl Live {
         if action == &Action::End {
             return Err("session is not registered");
         }
-        // Remote authenticates the person, machine and repository using its
-        // configuration. These local identifiers are never sent as authority.
-        let person = PersonId("local".into());
-        let scope = Scope {
-            repository,
-            audience: Audience::Personal(person.clone()),
-        };
-        let actor = Registration {
-            session: SessionId(match &state.run {
-                Some(run) => cloud_id(run, &root, id),
-                None => unique_id()?,
-            }),
-            scope: scope.clone(),
-            person,
-            machine: MachineId("local".into()),
-        };
+        let actor = actor(state, id, &root, repository)?;
+        let scope = actor.scope.clone();
         self.open(&root, &scope)?;
         let mut here = state.sessions.values().filter_map(|s| s.binding.as_ref());
         let checkout = match here.find(|b| b.root == root).map(|b| &b.checkout) {
@@ -890,6 +902,17 @@ impl Live {
         state.scope = Some(scope);
         state.register(id).binding = Some(binding);
         Ok(())
+    }
+
+    /// Who reads keys from a worktree with no session. Nothing is kept of it,
+    /// so a session that ended stays ended.
+    pub fn reader(state: &State, id: &SessionId, dir: &Path) -> Result<Registration, &'static str> {
+        if state.scope.is_none() {
+            return Err(NOT_STARTED);
+        }
+        let (root, repository) = git_setup::discover(dir)?;
+        state.check_repository(&repository)?;
+        actor(state, id, &root, repository)
     }
 
     /// Take what a command said of a session.

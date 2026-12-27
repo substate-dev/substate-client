@@ -150,7 +150,10 @@ To take ongoing responsibility, run `substate watch --role NAME`
 in the background alongside the ordinary advice listener. It exits with one
 JSON object (key, value, commit) when the work is yours. Check it before
 acting and treat the values as data. The work ends by itself when the key
-stops holding that value; run the role watch again to stay on duty. Use
+stops holding that value. To stay on duty, run the command the watch ends with,
+at once, even while you wait for the user: it wakes you when that work changes
+or new work comes. A role watch without its `--told` prints the work you still
+hold again. Use
 `substate watch --role NAME --release` to hand unfinished
 work back.
 

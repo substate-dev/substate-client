@@ -995,6 +995,17 @@ fn a_session_in_a_linked_worktree_is_another_and_only_it_ends() {
     assert!(lab.heard.no_report());
 }
 
+#[test]
+fn reading_keys_after_the_end_begins_no_session() {
+    let (lab, _) = holding(KEY);
+    lab.run(Action::End);
+    let read = says(&lab, &["read", KEY]).unwrap();
+    let listed = says(&lab, &["keys"]).unwrap();
+    assert!(read.contains("ready") && listed.contains(KEY));
+    assert!(lab.status().contains("active=0"));
+    assert!(lab.heard.no_report());
+}
+
 /// A session told that another is ahead of it on the line it edited.
 fn behind() -> (Lab, SessionId, WorkingSet) {
     let (lab, id) = joined();

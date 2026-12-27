@@ -307,6 +307,15 @@ enum Command {
         /// Hand what this session holds in the role back to another listener.
         #[arg(long, requires = "role")]
         release: bool,
+        /// The role's work already told of, as the command to rearm names it.
+        #[arg(
+            long,
+            hide = true,
+            value_name = "WORK",
+            requires = "role",
+            conflicts_with = "release"
+        )]
+        told: Option<String>,
         /// Listen for the session in this worktree, not the one here. Name
         /// several to wake on the first wake for any of them; keys are watched
         /// by the first.
@@ -865,6 +874,7 @@ fn watch(command: Command, mut word: impl FnMut(&str)) {
         follow,
         role,
         release,
+        told,
         worktree,
         json,
         doing,
@@ -884,6 +894,7 @@ fn watch(command: Command, mut word: impl FnMut(&str)) {
         word("--now");
     }
     flag(&mut word, "--role", role.as_deref());
+    flag(&mut word, "--told", told.as_deref());
     if release {
         word("--release");
     }

@@ -56,7 +56,8 @@ pub fn javascript() -> String {
     let mut out = String::from(
         "// Generated from substate/crates/client/src/prompts by bazel run //substate:prompts_write.\n// Change a prompt there, never here.\nexport const prompts = {\n",
     );
-    for name in NAMES {
+    // Roles only says what to tell an agent for one of your own.
+    for name in NAMES.iter().filter(|name| **name != "your-own") {
         let text = original(name).unwrap_or_default();
         let text = serde_json::Value::from(text.trim_end());
         let _ = writeln!(out, "  {name:?}: {text},");

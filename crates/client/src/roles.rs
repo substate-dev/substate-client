@@ -5,11 +5,12 @@ use crate::{Home, live::Line, registration};
 use serde_json::Value;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::OnceLock;
 use substate_client::prompts;
 use substate_client::remote::{EventStream, Remote};
 use substate_protocol::{
     SessionId,
-    roles::{Action, Reply},
+    roles::{Action, Evidence, Reply},
     routing::Operation,
 };
 
@@ -67,6 +68,7 @@ pub(super) fn release(name: &str, session: &str, line: Option<Line>) -> io::Resu
 }
 
 fn request(remote: &Remote, id: &SessionId, name: &str, action: Action) -> io::Result<Reply> {
+    let refused = action.clone();
     remote
         .routing(
             id,
@@ -75,9 +77,25 @@ fn request(remote: &Remote, id: &SessionId, name: &str, action: Action) -> io::R
                 action,
             },
         )
-        .map_err(io::Error::other)?
+        .map_err(|error| io::Error::other(why(error, name, &refused)))?
         .role
         .ok_or_else(|| io::Error::other("missing role reply"))
+}
+
+/// The service refuses a role's request without a reason: say what it can be.
+fn why(error: &str, name: &str, action: &Action) -> String {
+    if error != substate_client::remote::CONFLICT {
+        return error.into();
+    }
+    match action {
+        Action::Release => {
+            format!("nothing to hand back: this session holds no work for the role {name}")
+        }
+        Action::Watch => format!(
+            "can't listen: this session has ended, or no role {name} is defined here. \
+             substate keys 'substate/roles/*' lists them"
+        ),
+    }
 }
 
 fn connect(name: &str, action: &Action, session: &str) -> io::Result<(Remote, SessionId)> {
@@ -85,17 +103,48 @@ fn connect(name: &str, action: &Action, session: &str) -> io::Result<(Remote, Se
     registration::connect(session, "roles")
 }
 
+/// The work a watch printed, as `--told` names it to the next: its key, and
+/// the change that made it work.
+static TOLD: OnceLock<String> = OnceLock::new();
+
+fn named(work: &Evidence) -> String {
+    format!("{}@{}", work.key, work.position)
+}
+
+/// The words of a role's watch to run again. What it printed is told, so the
+/// next waits for news. A watch without it still prints what the session holds.
+pub(super) fn again<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    after(words, TOLD.get().map(String::as_str))
+}
+
+fn after<'a>(words: &[&'a str], told: Option<&'a str>) -> Vec<&'a str> {
+    match (words, told) {
+        (["watch", "--role", name] | ["watch", "--role", name, "--told", _], Some(told)) => {
+            vec!["watch", "--role", name, "--told", told]
+        }
+        _ => words.to_vec(),
+    }
+}
+
 /// Print this session's work for the role and exit, waiting until it has
-/// some. The server wakes it when the role's key changes. Nothing asks on a clock.
-pub(super) fn watch(name: &str, session: &str, line: Option<Line>) -> io::Result<()> {
+/// some it was not `told` of. The server wakes it when the role's key changes. Nothing asks on a clock.
+pub(super) fn watch(
+    name: &str,
+    told: Option<&str>,
+    session: &str,
+    line: Option<Line>,
+) -> io::Result<()> {
     let (remote, id) = connect(name, &Action::Watch, session)?;
     registration::say(&Home::private()?, session, &id, line)?;
     // Listen before asking, so work that appears in between still wakes it.
     let (mut reader, writer) = UnixStream::pair()?;
     let _stream = remote.subscribe(vec![id.clone()], writer, |_| ())?;
     loop {
-        if let Some(work) = request(&remote, &id, name, Action::Watch)?.assignment {
-            let e = work.evidence;
+        let work = request(&remote, &id, name, Action::Watch)?.assignment;
+        if let Some(e) = work.map(|work| work.evidence)
+            && told != Some(named(&e).as_str())
+        {
+            TOLD.get_or_init(|| named(&e));
             return writeln!(
                 io::stdout(),
                 "{}",
@@ -149,6 +198,23 @@ mod tests {
     fn a_role_the_repository_defined_is_listened_for() {
         let text = told("tester", "substate/roles/tester", "defined").unwrap();
         assert!(text.contains("role tester here"), "{text}");
+    }
+
+    #[test]
+    fn a_role_is_listened_for_again_with_what_it_was_told_last() {
+        for words in ["watch --role fixer", "watch --role fixer --told ci/a@1"] {
+            let words: Vec<&str> = words.split(' ').collect();
+            let again = after(&words, Some("ci/b@2")).join(" ");
+            assert_eq!(again, "watch --role fixer --told ci/b@2");
+        }
+    }
+
+    #[test]
+    fn a_refused_role_request_says_nothing_of_key_versions() {
+        let refused = |action| why(substate_client::remote::CONFLICT, "fixer", &action);
+        assert!(refused(Action::Release).contains("holds no work for the role fixer"));
+        assert!(refused(Action::Watch).contains("no role fixer is defined"));
+        assert_eq!(why("offline", "fixer", &Action::Watch), "offline");
     }
 
     #[test]

@@ -50,6 +50,7 @@ struct Peer {
     stream: UnixStream,
     input: Vec<u8>,
     deadline: Option<Duration>,
+    reads: Option<Reads>,
     subscription: Option<Subscription>,
     // Passive viewers never bind an advice cursor, renew a session or hold
     // a lease. Closing this fd also cancels a remote viewer after local end.
@@ -60,6 +61,24 @@ struct Viewer {
     id: SessionId,
     guard: SessionId,
     graph_root: Option<PathBuf>,
+}
+
+/// A read of keys out for a worktree that has no session.
+struct Reads {
+    op: Operation,
+    actor: Registration,
+}
+
+impl Reads {
+    fn reply(&self, records: Result<Vec<Record>, &'static str>) -> Reply {
+        match records {
+            Ok(records) => {
+                let text = shared::shown(&self.op, &records, &self.actor.session);
+                Reply::Text(text.unwrap_or_default())
+            }
+            Err(error) => Reply::Error(error.into()),
+        }
+    }
 }
 
 struct Subscription {
@@ -110,6 +129,7 @@ impl Peer {
             input: vec![],
             deadline: Some(now + REQUEST_TIMEOUT),
             subscription: None,
+            reads: None,
             viewer: None,
         })
     }
@@ -464,6 +484,34 @@ impl<S: Connection> Daemon<'_, S> {
         Ok(Some(Reply::Done))
     }
 
+    /// Read keys for a worktree that has no session, without beginning one.
+    fn look(
+        &mut self,
+        peer: &mut Peer,
+        op: Operation,
+        id: &SessionId,
+        dir: &std::path::Path,
+    ) -> Result<Option<Reply>, &'static str> {
+        op.validate()?;
+        let actor = Live::reader(&self.state, id, dir)?;
+        let number = peer.id;
+        let asked = op.clone();
+        let records = self.calls.start(
+            &mut self.service,
+            &actor,
+            move |service, actor| service.keys(actor, asked),
+            move |records| Answer::Peer(number, ForPeer::Records(records)),
+        );
+        let reads = Reads { op, actor };
+        if let Some(records) = records {
+            return Ok(Some(reads.reply(records)));
+        }
+        // The call has a limit of its own.
+        peer.deadline = None;
+        peer.reads = Some(reads);
+        Ok(None)
+    }
+
     fn session(
         &mut self,
         peer: &mut Peer,
@@ -494,6 +542,11 @@ impl<S: Connection> Daemon<'_, S> {
                 return Ok(Some(Reply::Done));
             }
         } else {
+            if let Action::Keys(op @ Operation::State { .. }) = &action
+                && self.watch_status(&id).is_none()
+            {
+                return self.look(peer, op.clone(), &id, &dir);
+            }
             self.live.register(&mut self.state, &action, &id, &dir)?;
         }
         let session = self.state.register(&id);
@@ -906,6 +959,10 @@ impl<S: Connection> Daemon<'_, S> {
         records: Result<Vec<Record>, &'static str>,
         clock: &mut impl FnMut() -> Duration,
     ) -> io::Result<bool> {
+        if let Some(reads) = peer.reads.take() {
+            let _ = send(&peer.stream, &reads.reply(records));
+            return Ok(false);
+        }
         let sub = peer.subscription.as_mut().expect("registered subscriber");
         let Some(session) = self.state.sessions.get_mut(&sub.id) else {
             sub.closed(&self.live, &peer.stream);

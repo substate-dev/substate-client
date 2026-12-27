@@ -376,7 +376,10 @@ fn run(args: &[&str], joins: bool, line: Option<Line>) -> io::Result<()> {
     let session = || Ok::<_, io::Error>(identity::default_session()?.0);
     let mut request = match args {
         ["hints", words @ ..] => return hints::run(words),
-        ["watch", "--role", name] => return roles::watch(name, &session()?, line),
+        ["watch", "--role", name] => return roles::watch(name, None, &session()?, line),
+        ["watch", "--role", name, "--told", told] => {
+            return roles::watch(name, Some(told), &session()?, line);
+        }
         ["watch", "--role", name, "--release"] => {
             return roles::release(name, &session()?, line);
         }
@@ -809,7 +812,7 @@ fn dispatch() -> io::Result<i32> {
     if let Some(line) = moved(&words) {
         eprintln!("{}", paint::warning(&line));
     }
-    let again = rearm(&words, &gone());
+    let again = rearm(&roles::again(&words), &gone());
     if silent && again.is_none() {
         remind(&words);
     }
