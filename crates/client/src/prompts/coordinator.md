@@ -17,9 +17,7 @@ Be this repository’s coordinator. I ask for what I want, and you see that it g
 
        substate read substate/roles/code-review/work
 
-   If a role is missing, define it. For ui-review the key is review/ui/**.
-
-       substate set substate/roles/code-review '{"key":"review/code/**","is":"wanted"}'
+   Without that key, no one is.
 
 4. **Start what’s missing** on that yes, without asking again: a builder for this request, and a reviewer for each role with no one listening. Each is a session of its own in a worktree of its own, never a subagent. Use your tool’s own way to start sessions. If it has none, give me one line to paste into a new session. Start at most three builders at once.
 5. **End your turn.** Your listener wakes you when a session tells you something. Never check on a timer.

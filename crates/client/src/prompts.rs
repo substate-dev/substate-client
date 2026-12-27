@@ -61,6 +61,12 @@ pub fn javascript() -> String {
         let text = serde_json::Value::from(text.trim_end());
         let _ = writeln!(out, "  {name:?}: {text},");
     }
+    out.push_str("};\n// The keys the server defines them on, where {main} is the default branch.\nexport const definitions = {\n");
+    for name in NAMES {
+        if let Some(when) = substate_protocol::roles::built_in(name, "{main}") {
+            let _ = writeln!(out, "  {name:?}: {},", serde_json::json!(when));
+        }
+    }
     let text = serde_json::Value::from(plain("{name}").trim_end());
     let _ = write!(
         out,

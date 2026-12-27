@@ -55,6 +55,24 @@ pub fn key(name: &str) -> String {
     crate::keys::built_in_key(crate::keys::ROLES, name)
 }
 
+/// What a role Substate has a prompt for waits on. Its key in the store is
+/// set when a session first listens for it. `main` is the default branch.
+#[must_use]
+pub fn built_in(name: &str, main: &str) -> Option<Selector> {
+    let (key, is) = match name {
+        "code-review" => ("review/code/**".to_owned(), "wanted"),
+        "ui-review" => ("review/ui/**".to_owned(), "wanted"),
+        "fixer" => (crate::keys::built_in_key(crate::keys::HEALTH, main), "red"),
+        "tech-lead" => ("escalate/**".to_owned(), "wanted"),
+        _ => return None,
+    };
+    Some(Selector {
+        key,
+        is: Some(is.into()),
+        does: None,
+    })
+}
+
 impl Action {
     /// A role's name is one part of its key.
     pub fn validate(&self, name: &str) -> Result<(), &'static str> {

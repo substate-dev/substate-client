@@ -39,6 +39,10 @@ use substate_protocol::{
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a local daemon goes on with nothing happening: no command, edit or
+/// change to a key. Whoever left its listeners is long gone. It also bounds
+/// each sleep, which macOS refuses beyond 24 days.
+const QUIET: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 struct Peer {
     // Numbered as it connected, for its answers from the service to find it.
@@ -81,6 +85,22 @@ struct Subscription {
 }
 
 impl Peer {
+    /// Tell a listener that the daemon stops, as nothing happens any more.
+    fn quiet(&self) {
+        if self.subscription.is_some() {
+            let _ = send(&self.stream, &Reply::Quiet);
+        }
+    }
+
+    /// Once its request is taken. What the daemon itself took over it, such as
+    /// finding the worktree's files on a busy computer, isn't the peer's time.
+    fn kept(mut self, now: Duration) -> Self {
+        if self.subscription.is_some() && self.deadline.is_some() {
+            self.deadline = Some(now + REQUEST_TIMEOUT);
+        }
+        self
+    }
+
     fn new(stream: UnixStream, id: u64, now: Duration) -> io::Result<Self> {
         stream.set_nonblocking(false)?;
         stream.set_write_timeout(Some(REQUEST_TIMEOUT))?;
@@ -315,6 +335,26 @@ impl<S: Connection> Daemon<'_, S> {
             .chain(exit.map(|timeout| now + timeout))
             .chain(self.service.next_expiry().map(|left| now + left))
             .min()
+    }
+
+    /// What a command is told at once, if anything, with what it changed saved.
+    fn answer(
+        &mut self,
+        peer: &mut Peer,
+        request: Request,
+        now: Duration,
+    ) -> io::Result<Option<Reply>> {
+        // Acknowledgments are saved on close with the wait's final evidence.
+        let persist = matches!(request, Request::Session { .. } | Request::Advance);
+        match self.command(peer, request, now) {
+            Ok(reply) => {
+                if persist {
+                    self.save()?;
+                }
+                Ok(reply)
+            }
+            Err(message) => Ok(Some(Reply::Error(message.into()))),
+        }
     }
 
     /// A newer listener for a session takes over from the one it had, which
@@ -1094,7 +1134,7 @@ impl<S: Connection> Daemon<'_, S> {
 
 // Block until an IPC, observation or answer event, or the next
 // service/lifetime deadline. Worktree readiness needs no periodic
-// filesystem polling.
+// filesystem polling. Says whether anything came, and which input it is on.
 fn ready(
     listener: &UnixListener,
     peers: &[Peer],
@@ -1102,7 +1142,7 @@ fn ready(
     events: &Events,
     calls: &Calls,
     timeout: Option<Duration>,
-) -> io::Result<Option<usize>> {
+) -> io::Result<(bool, Option<usize>)> {
     let mut fds: Vec<_> = peers
         .iter()
         .map(|p| PollFd::new(&p.stream, PollFlags::IN))
@@ -1116,9 +1156,12 @@ fn ready(
     fds.extend(live.observers().map(|w| PollFd::new(w, PollFlags::IN)));
     let timeout = timeout.map(|d| Timespec::try_from(d).expect("bounded timeout"));
     match poll(&mut fds, timeout.as_ref()) {
-        Err(rustix::io::Errno::INTR) => Ok(None),
+        Err(rustix::io::Errno::INTR) => Ok((false, None)),
         Err(e) => Err(e.into()),
-        Ok(_) => Ok(fds[..inputs].iter().position(|fd| !fd.revents().is_empty())),
+        Ok(came) => Ok((
+            came > 0,
+            fds[..inputs].iter().position(|fd| !fd.revents().is_empty()),
+        )),
     }
 }
 
@@ -1494,6 +1537,7 @@ fn serve<S: Connection>(
     let mut peers: Vec<Peer> = vec![];
     let mut accepted = 0;
     let mut events = Events::default();
+    let mut heard = clock();
     loop {
         answered(&mut daemon, &mut peers, &mut clock)?;
         let now = clock();
@@ -1520,19 +1564,27 @@ fn serve<S: Connection>(
             daemon.save()?;
             return Ok(());
         }
+        let quiet = home.is_embedded().then(|| heard + QUIET);
         let deadline = daemon.deadline(&peers, now, events.retry, exit);
-        let Some(index) = ready(
+        let deadline = deadline.into_iter().chain(quiet).min();
+        let (came, index) = ready(
             &bound.listener,
             &peers,
             &daemon.live,
             &events,
             &daemon.calls,
             deadline.map(|t| t.saturating_sub(clock())),
-        )?
-        else {
+        )?;
+        let now = clock();
+        if came {
+            heard = now;
+        } else if quiet.is_some_and(|at| at <= now) {
+            peers.iter().for_each(Peer::quiet);
+            return Ok(());
+        }
+        let Some(index) = index else {
             continue;
         };
-        let now = clock();
         if index > peers.len() {
             events.receive(
                 &mut peers,
@@ -1562,17 +1614,7 @@ fn serve<S: Connection>(
             }
             Ok(Some(request)) => {
                 daemon.replace_wait(&mut peers, &request, now)?;
-                // Acknowledgments are saved on close with the wait's final evidence.
-                let persist = matches!(request, Request::Session { .. } | Request::Advance);
-                match daemon.command(&mut peer, request, now) {
-                    Ok(reply) => {
-                        if persist {
-                            daemon.save()?;
-                        }
-                        reply
-                    }
-                    Err(message) => Some(Reply::Error(message.into())),
-                }
+                daemon.answer(&mut peer, request, now)?
             }
             Ok(None) => None,
             Err(_) => {
@@ -1584,12 +1626,7 @@ fn serve<S: Connection>(
             daemon.close(&peer, now)?;
             let _ = send(&peer.stream, &reply);
         } else {
-            // What the daemon itself took over the request, such as finding
-            // the worktree's files on a busy computer, isn't the peer's time.
-            if peer.subscription.is_some() && peer.deadline.is_some() {
-                peer.deadline = Some(clock() + REQUEST_TIMEOUT);
-            }
-            peers.push(peer);
+            peers.push(peer.kept(clock()));
         }
     }
 }

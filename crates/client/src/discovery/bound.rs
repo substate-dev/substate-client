@@ -11,7 +11,7 @@ use substate_protocol::keys::Record;
 use substate_protocol::wire::Selector;
 
 pub(super) const LIMIT: usize = Selector::MAX_STATUSES;
-pub(super) const USAGE: &str = "usage: substate discover --check [--watch] [--json] or substate discover [--bazel PATH] --bind NODE KEY [--bind NODE KEY ...] [--watch] [--session NAME] [--json]";
+pub(super) const USAGE: &str = "usage: substate discover --check [--watch] [--json] or substate discover [--bazel PATH] --bind NODE KEY [--bind NODE KEY ...] [--watch] [--json]";
 
 struct Binding<'a> {
     node: &'a str,

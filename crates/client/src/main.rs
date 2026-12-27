@@ -149,6 +149,8 @@ enum Reply {
     Replaced,
     /// The session this wait listens for was ended.
     Ended,
+    /// Nothing has happened for so long that the daemon stops.
+    Quiet,
     /// The listener the session has now watches the named keys too.
     Added,
     Advice(Option<u64>),
@@ -231,6 +233,10 @@ fn communicate(
             }
             Reply::Ended => {
                 gone().extend(dir.map(Gone::Ended));
+                return Ok(());
+            }
+            Reply::Quiet => {
+                gone().extend(dir.map(Gone::Quiet));
                 return Ok(());
             }
             Reply::Added => {
@@ -564,32 +570,38 @@ enum Gone {
     Taken(String),
     /// It was ended.
     Ended(String),
+    /// Nothing happened for so long that its daemon stopped.
+    Quiet(String),
 }
 
 impl Gone {
     fn dir(&self) -> &str {
         match self {
-            Self::Taken(dir) | Self::Ended(dir) => dir,
+            Self::Taken(dir) | Self::Ended(dir) | Self::Quiet(dir) => dir,
         }
     }
 }
 
 /// Why this listener no longer waits for `gone`.
 fn why(gone: &[Gone]) -> String {
-    let names = |ended: bool| {
-        let of = gone
-            .iter()
-            .filter(|g| matches!(g, Gone::Ended(_)) == ended)
-            .map(Gone::dir);
-        of.collect::<Vec<_>>().join(", ")
+    let names = |of: fn(&Gone) -> bool| {
+        let dirs = gone.iter().filter(|g| of(g)).map(Gone::dir);
+        dirs.collect::<Vec<_>>().join(", ")
     };
-    let (taken, ended) = (names(false), names(true));
+    let taken = names(|g| matches!(g, Gone::Taken(_)));
+    let ended = names(|g| matches!(g, Gone::Ended(_)));
+    let quiet = names(|g| matches!(g, Gone::Quiet(_)));
     let mut said = vec![];
     if !taken.is_empty() {
         said.push(format!("A newer listener now waits for {taken}."));
     }
     if !ended.is_empty() {
         said.push(format!("Ended: {ended}."));
+    }
+    if !quiet.is_empty() {
+        said.push(format!(
+            "Nothing happened for 14 days, so Substate stopped listening for {quiet}."
+        ));
     }
     said.join(" ")
 }
@@ -665,7 +677,13 @@ fn send_request(args: &[&str], request: Request, out: impl Write) -> io::Result<
         None if checkout_command => Err(io::Error::other(
             "run substate start in this checkout first",
         )),
-        None => writeln!(io::stdout(), "stopped"),
+        None => {
+            let why = home
+                .failure()
+                .filter(|_| matches!(request, Request::Status));
+            let why = why.map_or_else(String::new, |why| format!(" after an error: {why}"));
+            writeln!(io::stdout(), "stopped{why}")
+        }
     }
 }
 
@@ -693,6 +711,13 @@ fn started(home: &Home) -> io::Result<()> {
     Ok(())
 }
 
+/// Run the daemon, which has nowhere to print an error: leave it in the home
+/// for `daemon status`.
+fn served(home: Home) -> io::Result<()> {
+    let left = Home::open(home.path().to_owned())?;
+    daemon::run(home).inspect_err(|error| left.failed(error))
+}
+
 /// What the daemon and the updater run, never a person: kept out of help.
 fn internal(args: &[OsString]) -> Option<io::Result<()>> {
     if let [flag, target @ ..] = args
@@ -708,11 +733,11 @@ fn internal(args: &[OsString]) -> Option<io::Result<()>> {
             rustix::process::setsid()?;
             let home = Home::base()?.embedded();
             let _guard = home.local_guard()?;
-            daemon::run(home)
+            served(home)
         })(),
         "--serve" => (|| {
             rustix::process::setsid()?;
-            daemon::run(Home::base()?)
+            served(Home::base()?)
         })(),
         _ => return None,
     })
@@ -996,6 +1021,17 @@ mod tests {
         let words = ["watch", "--role", "fixer"];
         let line = super::rearm(&words, &[]).unwrap();
         assert!(line.ends_with("substate watch --role fixer"));
+    }
+
+    #[test]
+    fn a_listener_says_why_it_waits_no_more() {
+        use super::Gone::{Ended, Quiet, Taken};
+        let gone = [Quiet("a".into()), Ended("b".into()), Taken("c".into())];
+        assert_eq!(
+            super::why(&gone),
+            "A newer listener now waits for c. Ended: b. \
+             Nothing happened for 14 days, so Substate stopped listening for a."
+        );
     }
 
     #[test]

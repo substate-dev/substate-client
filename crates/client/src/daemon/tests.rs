@@ -17,7 +17,7 @@ use substate_protocol::github::{Kind, Notice, Operation, Record, Status};
 use substate_protocol::{
     Advice, Registration, Signal, Told, WorkingSet, diagnostics::Diagnostic, keys,
 };
-use substate_testkit::keys::{With, tell, watch};
+use substate_testkit::keys::{With, landed, tell, watch};
 
 #[path = "../../../../tests/fixtures/worktrees.rs"]
 mod worktrees;
@@ -2231,6 +2231,55 @@ fn overlapping() -> Embedded {
     edit(&lab.repo, "two", "second");
     lab.run(Action::Start);
     lab
+}
+
+/// A local daemon with a session's listener waiting. Its clock goes on two
+/// weeks each time it is read once the flag is set.
+fn waiting_to_leap() -> (Embedded, Listener, Arc<AtomicBool>) {
+    let (dir, leaps) = (
+        tempfile::tempdir().unwrap(),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let home = Home::open(dir.path().join("home")).unwrap().embedded();
+    let (clock, leaping) = (session_clock().unwrap(), Arc::clone(&leaps));
+    let mut ahead = Duration::ZERO;
+    let clock = move || {
+        if leaping.load(Ordering::Relaxed) {
+            ahead += QUIET;
+        }
+        clock() + ahead
+    };
+    let repo = Arc::new(Repo::new());
+    let server = Server::start(home, &repo, embedded::Local::default(), clock);
+    let lab = Embedded { server, _dir: dir };
+    lab.run(Action::Start);
+    let stream = lab.connect();
+    send(&stream, &command(Action::Wait, NAME, &repo.main)).unwrap();
+    lab.until("waits=1 ");
+    (lab, Listener(io::BufReader::new(stream)), leaps)
+}
+
+#[test]
+fn a_local_daemon_tells_its_listeners_as_it_stops_after_two_quiet_weeks() {
+    let (lab, mut listener, leaps) = waiting_to_leap();
+    leaps.store(true, Ordering::Relaxed);
+    lab.status();
+    assert!(matches!(listener.hears(), Ok(Reply::Quiet)));
+}
+
+/// macOS refuses to sleep for as long as a landing is kept, which is all that
+/// is left to wait for once the other session has ended.
+#[test]
+fn a_landing_kept_for_a_month_does_not_stop_a_local_daemon() {
+    let lab = Embedded::new(repo_with_origin());
+    lab.run(Action::Start);
+    lab.linked(Action::Start);
+    lab.linked(Action::Keys(landed("topic", 'c')));
+    lab.wakes_to(|| {
+        lab.linked(Action::End);
+        lab.until("active=1 waits=1 ");
+        lab.run(Action::End);
+    });
 }
 
 #[test]

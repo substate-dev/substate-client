@@ -2,7 +2,7 @@
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -22,6 +22,8 @@ const ROUTE: &str = "r-";
 pub const OFF: &str = "off";
 /// Left by `daemon stop` until a daemon starts again.
 const STOPPED: &str = "stopped";
+/// Why the last daemon failed, until one starts again.
+const FAILED: &str = "failed";
 
 /// How long a killed daemon may take to go. Linux can let its listeners go
 /// before its socket and its lock.
@@ -311,6 +313,24 @@ impl Home {
         Ok(stream)
     }
 
+    /// Keep why the daemon failed: the system's error or its kind, never a
+    /// message, which could hold a path.
+    pub fn failed(&self, error: &io::Error) {
+        let why = error.raw_os_error().map_or_else(
+            || error.kind().to_string(),
+            |code| io::Error::from_raw_os_error(code).to_string(),
+        );
+        if let Ok(mut file) = self.lock_file(FAILED) {
+            let _ = file
+                .set_len(0)
+                .and_then(|()| file.write_all(why.as_bytes()));
+        }
+    }
+
+    pub fn failure(&self) -> Option<String> {
+        fs::read_to_string(self.0.join(FAILED)).ok()
+    }
+
     /// For a listener whose daemon went: the one a restart or another
     /// listener started, or one it starts itself if `start`.
     pub(super) fn revive(&self, start: bool) -> io::Result<Revival> {
@@ -432,9 +452,11 @@ impl Home {
         };
         fs::set_permissions(&bound.path, Permissions::from_mode(0o600))?;
         bound.listener.set_nonblocking(true)?;
-        match fs::remove_file(self.0.join(STOPPED)) {
-            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
-            _ => {}
+        for left in [STOPPED, FAILED] {
+            match fs::remove_file(self.0.join(left)) {
+                Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
         }
         Ok(bound)
     }
@@ -458,6 +480,17 @@ impl Drop for Bound {
 #[cfg(test)]
 fn taken(home: &Home) -> bool {
     matches!(home.bind(), Err(e) if e.kind() == ErrorKind::WouldBlock)
+}
+
+#[test]
+fn why_a_daemon_failed_is_kept_without_its_words_until_the_next_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::open(dir.path().join("home")).unwrap();
+    home.failed(&io::Error::new(ErrorKind::InvalidData, "/private/path"));
+    let kept = home.failure();
+    let _bound = home.bind().unwrap();
+    let kept = (kept.as_deref(), home.failure());
+    assert_eq!(kept, (Some("invalid data"), None));
 }
 
 #[test]
