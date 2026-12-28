@@ -35,8 +35,7 @@ use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
 /// What a write the service refused for what it holds now says.
 pub const CONFLICT: &str = "key conflict. Check the current version with substate read KEY --json";
-pub const PAIRING_DENIED: &str =
-    "machine access denied. To pair again, run substate login with a fresh private SUBSTATE_HOME";
+pub const PAIRING_DENIED: &str = "machine access denied. To sign in again, run substate login with a fresh private SUBSTATE_HOME";
 const HOSTED: &str = "https://substate.dev";
 
 // The home's files. A login publishes PAIRED through PAIRING; an operator's
@@ -370,7 +369,7 @@ fn paired(home: &Path) -> Result<Option<Machine>, &'static str> {
     match home.join(PAIRED).symlink_metadata() {
         Ok(_) => serde_json::from_str(&private_file(home, PAIRED)?)
             .map(Some)
-            .map_err(|_| "invalid paired machine"),
+            .map_err(|_| "invalid sign-in on this computer"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err("cannot read service configuration"),
     }

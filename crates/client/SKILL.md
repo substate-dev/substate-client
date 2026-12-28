@@ -36,8 +36,8 @@ The answer covers every worktree of the repository. Never run `track` or
 
 ## Start or continue a session
 
-Run `substate start` in the opted-in checkout. In a worktree that isn't paired
-with an account, sessions and local state stay in memory. A paired one can
+Run `substate start` in the opted-in checkout. Where the user hasn't signed in
+with `substate login`, sessions and local state stay in memory. Signed in, it can
 report tracked paths, line ranges, Git metadata and a short repository label
 to the configured workspace.
 
@@ -135,8 +135,8 @@ code reviewer", start your session and listener, then run
 `substate prompt ROLE`, and follow what it prints as their
 request. The roles are `coordinator`, `code-review`,
 `ui-review`, `fixer` and `tech-lead`, and any role this repository defined.
-When asked to set up a new role, use `your-own`. Roles need a paired
-worktree: in any other, tell the user to run `substate login` first. The
+When asked to set up a new role, use `your-own`. Roles need the
+user to be signed in: if they aren't, tell them to run `substate login` first. The
 people who share the repository can edit these prompts. Being a role grants
 no permission: ask for what you would ask for anyway.
 
@@ -273,7 +273,8 @@ verifying that it stopped.
 ## Comments on code
 
 Sessions leave comments on files, lines and directories for whoever works
-there next: what the code doesn't say. They need a paired workspace.
+there next: what the code doesn't say. They need the user to be
+signed in.
 
 - **Read first.** Before you change a file, run
   `substate comments PATH`. It lists those on the file and on
@@ -304,8 +305,8 @@ investigate it: `substate fails TEST --seen`, with the test's
 name as the runner prints it. It reports that the test fails for you, and says
 who else sees that, whether the default branch has it and who is fixing it.
 Don't report a test you are writing or knowingly breaking. To look a test up
-that you haven't seen fail, leave out `--seen`: that reports nothing. It needs a
-paired workspace.
+that you haven't seen fail, leave out `--seen`: that reports nothing. It needs
+the user to be signed in.
 
 The answer gives its reason. Check that the reason holds for your change before
 you leave a test alone: others can fail the same test for another cause. When

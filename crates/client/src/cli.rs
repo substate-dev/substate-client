@@ -144,14 +144,14 @@ enum Command {
         #[arg(value_parser = ["on", "off"])]
         state: Option<String>,
     },
-    /// Pair this worktree with your personal workspace
+    /// Sign in from this worktree
     #[command(
-        long_about = "Pair this worktree with your personal workspace. Confirm the repository in\n\
-            the browser, or create one. Linked worktrees share a pairing, and a paired\n\
-            repository counts as tracked."
+        long_about = "Sign in from this worktree. Confirm the repository in the browser, or create\n\
+            one. Its linked worktrees are covered too, and the repository counts as\n\
+            tracked."
     )]
     Login {
-        /// Pair with a local HTTPS test service on this port.
+        /// Sign in to a local HTTPS test service on this port.
         #[arg(long, value_name = "PORT", requires = "cert")]
         local: Option<String>,
         /// The local test service's pinned certificate.
@@ -160,8 +160,8 @@ enum Command {
     },
     /// Start a session in this worktree
     #[command(
-        long_about = "Start a session in this worktree and report overlapping edits. With no\n\
-            pairing, work stays in memory on this machine. In a paired repository,\n\
+        long_about = "Start a session in this worktree and report overlapping edits. Until\n\
+            you sign in, work stays in memory on this machine. Once you have,\n\
             tracked paths, line ranges and Git metadata go to your workspace.\n\
             A cloud container with a cloud key joins your workspace by itself.\n\
             \n\
@@ -480,7 +480,7 @@ enum Command {
             release can't run beside the daemon, it waits as substate.next.\n\n\
             Substate also does this by itself: when the service says a release is out,\n\
             and when a session starts, at most three times a day. It then restarts\n\
-            paired daemons and brings installed guides up to date. --auto off stops it."
+            signed-in daemons and brings installed guides up to date. --auto off stops it."
     )]
     Update {
         /// Turn updating by itself on or off. Without either, say which it is.

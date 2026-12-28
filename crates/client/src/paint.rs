@@ -184,7 +184,7 @@ pub fn line(text: &str) -> String {
     format!("{indent}{}", spans(body, true))
 }
 
-const OUTCOMES: [(&str, Style); 22] = [
+const OUTCOMES: [(&str, Style); 21] = [
     ("failed", Style::Bad),
     ("failure", Style::Bad),
     ("red", Style::Bad),
@@ -199,7 +199,6 @@ const OUTCOMES: [(&str, Style); 22] = [
     ("merged", Style::Good),
     ("cleared", Style::Good),
     ("Continue", Style::Good),
-    ("Paired.", Style::Good),
     ("waiting", Style::Warn),
     ("Waiting", Style::Warn),
     ("queued", Style::Warn),
@@ -208,6 +207,9 @@ const OUTCOMES: [(&str, Style); 22] = [
     ("Unconfirmed", Style::Warn),
     ("Possible", Style::Warn),
 ];
+
+/// What a login that worked says first: an outcome of two words.
+const SIGNED_IN: &str = "Signed in.";
 
 /// What ends a word that isn't the word's.
 const TRAILING: [char; 5] = [',', ':', '.', ')', ';'];
@@ -227,6 +229,14 @@ fn spans(text: &str, outcomes: bool) -> String {
             continue;
         }
         let at_word = out.is_empty() || out.ends_with(|c: char| c.is_whitespace() || c == '(');
+        if at_word
+            && outcomes
+            && let Some(after) = rest.strip_prefix(SIGNED_IN)
+        {
+            out.push_str(&styled(Style::Good, SIGNED_IN));
+            rest = after;
+            continue;
+        }
         let token = rest.split(char::is_whitespace).next().unwrap_or_default();
         if at_word && !token.is_empty() {
             let word = token.trim_end_matches(TRAILING);
@@ -235,15 +245,14 @@ fn spans(text: &str, outcomes: bool) -> String {
             } else if outcomes {
                 OUTCOMES
                     .iter()
-                    .find(|(said, _)| *said == word || *said == token)
+                    .find(|(said, _)| *said == word)
                     .map(|(_, style)| *style)
             } else {
                 None
             };
             if let Some(style) = style {
-                let said = if token == "Paired." { token } else { word };
-                out.push_str(&styled(style, said));
-                rest = &rest[said.len()..];
+                out.push_str(&styled(style, word));
+                rest = &rest[word.len()..];
                 continue;
             }
         }

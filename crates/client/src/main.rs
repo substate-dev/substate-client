@@ -341,7 +341,7 @@ fn login(words: &[&str]) -> io::Result<()> {
         .map_err(io::Error::other)?;
     writeln!(
         out,
-        "Paired. To report tracked paths, ranges and Git metadata, run substate start."
+        "Signed in. To report tracked paths, ranges and Git metadata, run substate start."
     )
 }
 

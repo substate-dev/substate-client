@@ -40,7 +40,7 @@ authenticate() {
 }
 
 confirm_start() {
-    echo 'Sessions run locally unless the CLI is paired with a workspace.'
+    echo 'Sessions run locally unless you sign in with substate login.'
     printf 'Start watching this checkout and discover workflows? [y/N] '
     if ! read -r answer; then printf '\n'; return 1; fi
     case "$answer" in [Yy]|[Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac

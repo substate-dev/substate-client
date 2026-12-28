@@ -7,15 +7,20 @@ curl -fsSL https://substate.dev/install | sh
 ```
 
 [Review the installer](install.sh) first. It checks the archive's checksum
-and signature (the signing identity on macOS, OpenSSL 3 on Linux, which it
-warns about if missing). Add `~/.local/bin` to your `PATH` if needed.
+and signature. On Linux the signature needs OpenSSL 3, and the installer
+warns if that is missing. Add `~/.local/bin` to your `PATH` if needed.
 
-In a terminal, the installer offers to start a session and discover your
-workflows. Press Enter to install only. Add `-s -- --skills` or
-`-s -- --login` after `sh` to install the agent skill or sign in straight
-away. Set `SUBSTATE_VERSION` or `SUBSTATE_INSTALL_DIR` on `sh` to pin a
-release or change the directory. Then
-[pair your worktree](https://substate.dev/docs#onboarding-pair-a-worktree-with-a-personal-workspace).
+In a terminal, it offers to start a session and discover your workflows.
+Press Enter to install only. Then
+[sign in from your worktree](https://substate.dev/docs/onboarding#sign-in-from-a-worktree)
+if you want other computers or the dashboard.
+
+| To | Do this |
+| --- | --- |
+| Install the agent skill too | Add `-s -- --skills` after `sh` |
+| Sign in straight away | Add `-s -- --login` after `sh` |
+| Pin a release | Set `SUBSTATE_VERSION` on `sh` |
+| Change the directory | Set `SUBSTATE_INSTALL_DIR` on `sh` |
 
 ## Agent skills
 
@@ -26,15 +31,16 @@ it once per user, and again after an upgrade:
 substate skills install
 ```
 
-It finds each tool by `CODEX_HOME` or `~/.codex` and by `CLAUDE_CONFIG_DIR`
-or `~/.claude`, and writes `skills/substate-before-coding/SKILL.md` there (Codex:
-`~/.agents/skills/substate-before-coding/SKILL.md`). It replaces the skill's
-former name, `substate`. A skill you edited stays in place and the command
-reports it. `substate skills uninstall` removes the skill.
+It writes `skills/substate-before-coding/SKILL.md` for each tool it finds:
 
-Agents often skip a skill nothing points them to. To have every session use
-Substate, add this line to your own instructions, `~/.claude/CLAUDE.md` for
-Claude Code or `~/.codex/AGENTS.md` for Codex:
+- **Claude Code:** in `CLAUDE_CONFIG_DIR`, or `~/.claude`.
+- **Codex:** in `~/.agents`, if `CODEX_HOME` or `~/.codex` exists.
+
+It replaces the skill's former name, `substate`. A skill you edited stays in
+place and the command reports it. `substate skills uninstall` removes the skill.
+
+Agents often skip a skill nothing points them to. Add this line to
+`~/.claude/CLAUDE.md` for Claude Code or `~/.codex/AGENTS.md` for Codex:
 
 ```text
 Several agents work at once in my Git repositories, coordinated with Substate. Follow the substate-before-coding skill before you start coding in one.
@@ -44,39 +50,51 @@ Several agents work at once in my Git repositories, coordinated with Substate. F
 
 ## Upgrade or roll back
 
-Substate updates itself, unless Homebrew or Nix installed it. The service
-tells paired computers when a release is out, and `substate start` looks for
-one on GitHub at most three times a day, on local-only installs too. It
-installs only a newer release that carries our signature, once no
-`substate run` job is running, and keeps the version before as
-`substate.previous`. Then it restarts the paired daemons, whose listeners
-reconnect, and brings an installed skill up to date unless you edited it. A
-local-only daemon runs on, since its sessions live in its memory.
+Substate updates itself, unless Homebrew or Nix installed it. An update:
 
-`substate update --auto off` stops that on this computer, `--auto on` starts
-it again and `--auto` alone says which it is.
+- installs only a newer release that carries our signature
+- waits until no `substate run` job is running
+- keeps the version before as `substate.previous`
+- restarts signed-in daemons, whose listeners reconnect
+- leaves a local-only daemon running, since its sessions live in its memory
+- brings an installed skill up to date, unless you edited it
 
-To update by hand, run `substate update` with the same `SUBSTATE_HOME` you installed with. It
-replaces the copy you ran, wherever it is installed, with the verified
-release and prints the path to roll back to, or stages the release as
-`substate.next` if a job is running. Set `SUBSTATE_INSTALL_DIR` to update a
-copy in another folder. A Homebrew or Nix copy is updated by that tool.
+The service tells signed-in computers when a release is out. `substate start`
+also looks on GitHub, at most three times a day, on local-only installs too.
 
-Then run `substate daemon restart`. Paired listeners reconnect to the same
-sessions. A paired listener whose daemon crashes starts it again, once;
-after `substate daemon stop` it exits and prints the command to listen again. Local-only sessions live in memory and must be started again.
-`substate wait` is no longer accepted: use `substate watch`.
+`substate update --auto off` stops this on your computer and `--auto on`
+starts it again. `--auto` alone says which it is.
 
-Version numbers restarted at 0.1.0 on 23 December 2026. A client installed
-before then can have a higher number, such as 0.8.0, and `substate update`
-tells it that it is up to date. Replace it once: run `substate daemon stop`,
-move the `substate` executable aside, run the installer again, then start
-your listeners again. The service no longer serves clients that have
-`substate wait` instead of `substate watch`.
+To update by hand, with the same `SUBSTATE_HOME` you installed with:
 
-To roll back, run `substate update --auto off` so that the release doesn't
-come back, stop the daemon and put `substate.previous`, or the path the
-update printed, back as `substate`.
+```sh
+substate update
+substate daemon restart
+```
+
+- The update prints the path to roll back to.
+- If a job is running, the release is stored as `substate.next` instead.
+- Set `SUBSTATE_INSTALL_DIR` to update a copy in another folder.
+- Update a Homebrew or Nix copy with that tool.
+
+Signed-in listeners reconnect to the same sessions. Start local-only sessions
+again. If a signed-in daemon crashes, its listener starts it again, once. After
+`substate daemon stop` the listener exits and prints the command to listen again.
+
+**Installed before 23 December 2026?** Version numbers restarted at 0.1.0 that
+day, so an older client with a higher number, such as 0.8.0, says it is up to
+date. The service no longer serves clients that have `substate wait` instead
+of `substate watch`. Replace it once:
+
+1. Run `substate daemon stop` and move the `substate` executable aside.
+2. Run the installer again.
+3. Start your listeners again with `substate watch`.
+
+To roll back:
+
+1. Run `substate update --auto off`, so the release doesn't come back.
+2. Run `substate daemon stop`.
+3. Put `substate.previous`, or the path the update printed, back as `substate`.
 
 ## Manual downloads
 
@@ -104,8 +122,8 @@ On Linux, use `sha256sum -c` for the first line.
 
 1. In each worktree, run `substate end`, then
    `substate daemon stop`.
-2. [Revoke the device](https://substate.dev/docs#onboarding-disconnect-a-computer)
-   on the dashboard. Deleting the executable leaves its pairing valid.
+2. [Revoke the device](https://substate.dev/docs/onboarding#disconnect-a-computer)
+   on the dashboard. Deleting the executable leaves the computer signed in.
 3. Run `substate skills uninstall` if you installed the skill.
 4. Delete `~/.local/bin/substate` and any `substate.next` or
    `substate.previous`. Your credentials and checkpoints stay in
@@ -113,10 +131,13 @@ On Linux, use `sha256sum -c` for the first line.
 
 ## Product analytics
 
-Hosted `login`, `start` and `end` report the command name and whether it
-succeeded, with an ID that names no account, machine or repository. Local
-sessions report nothing. To turn it off, set `export SUBSTATE_ANALYTICS=0` in
-the shell that runs Substate or your agent; `DO_NOT_TRACK` works too.
-The service itself counts a new account and the first time it reaches each
-step of setup, under the same ID. That setting doesn't turn those off.
-The [privacy page](https://substate.dev/privacy) covers the website.
+- **The client** reports hosted `login`, `start` and `end`, and whether each
+  succeeded, with an ID that names no account, machine or repository. Local
+  sessions report nothing.
+- **The service** counts a new account and the first time it reaches each step
+  of setup, under the same ID.
+
+To turn off the client's reports, set `export SUBSTATE_ANALYTICS=0` or
+`DO_NOT_TRACK` in the shell that runs Substate or your agent. That doesn't turn
+off the service's counts. The [privacy page](https://substate.dev/privacy)
+covers the website.

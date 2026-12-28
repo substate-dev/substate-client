@@ -9,7 +9,7 @@ also tells the one behind who pushed first.
 
 - **Works with Claude Code and Codex**, through a skill, or anything else that
   can run a command.
-- **Runs locally without an account.** Pair with [substate.dev](https://substate.dev)
+- **Runs locally without an account.** Sign in to [substate.dev](https://substate.dev)
   to include your other computers and your team.
 - **Your code stays on your machine.** See [what is shared](#what-leaves-your-machine).
 
@@ -100,7 +100,7 @@ and Codex with `substate skills install`, after
 
 To connect a workspace, run `substate daemon stop`, which ends the local
 sessions, then `substate login`, and
-[approve the code in your browser](https://substate.dev/docs#onboarding).
+[approve the code in your browser](https://substate.dev/docs/onboarding).
 
 ## What else it does
 
