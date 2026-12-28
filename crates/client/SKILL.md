@@ -19,13 +19,18 @@ isn't running for this work, then go on without it.
 ## Ask before tracking
 
 `substate start` refuses in a repository the user hasn't decided on, and
-says so. Then ask the user once whether Substate should track this
-repository, in one short question.
+says so. So does `substate login`. Then ask the user once, in these words:
+
+> Track this repository with Substate? Any team you're in sees its sessions,
+> branches and file names.
+
+That holds for a team they join later too.
 
 - **Yes:** run `substate track`, then start again. If it prints a line for
   the user's own agent instructions, ask them about that separately, and add
   it only on a yes.
-- **No:** run `substate ignore`. Don't mention Substate in this repository
+- **No:** run `substate ignore`. It also ends the sessions this computer has
+  here and removes what they shared. Don't mention Substate in this repository
   again, in this conversation or later ones, unless the user brings it up.
   Start in an ignored repository says so; leave it there.
 - **Later:** if the user asks to track an ignored repository, run

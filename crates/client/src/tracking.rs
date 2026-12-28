@@ -3,8 +3,9 @@
 //! repository, until the user changes it.
 use crate::runtime::Home;
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, BufRead, ErrorKind, IsTerminal, Write};
 use std::path::PathBuf;
+use substate_client::remote::Remote;
 use substate_protocol::RepositoryId;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -17,9 +18,20 @@ pub enum Decision {
 const TRACKED: &str = "tracked";
 const IGNORED: &str = "ignored";
 
-pub const UNDECIDED: &str = "Substate doesn't track this repository yet. Ask the user whether to \
-track it. If yes, run substate track and start again. If no, run substate ignore and don't \
-mention Substate here unless the user does.";
+/// What a yes means. SKILL.md, setup.txt and the docs hold copies, which
+/// `//substate:start_check` compares with this one.
+macro_rules! question {
+    () => {
+        "Track this repository with Substate? Any team you're in sees its sessions, branches and file names."
+    };
+}
+
+pub const UNDECIDED: &str = concat!(
+    "Substate doesn't track this repository yet. Ask the user, in these words:\n",
+    question!(),
+    "\nIf yes, run substate track, then this again. If no, run substate ignore and don't mention \
+     Substate here unless the user does."
+);
 pub const IGNORING: &str =
     "The user chose not to track this repository. Run substate track only if they ask for it.";
 
@@ -91,14 +103,65 @@ it only if they say yes:\n\n{}",
     fs::write(marker, "")
 }
 
-/// `substate ignore`: the user doesn't want Substate here, for now.
+/// `substate ignore`: the user doesn't want Substate here, for now. What
+/// runs here stops, and what this computer shared of its sessions goes.
 pub fn ignore() -> io::Result<()> {
     let (home, repository) = current()?;
+    // First, so that nothing starts the daemon again.
     record(&home, &repository, IGNORED)?;
+    for home in home.serving(&repository)? {
+        home.retire()?;
+        if substate_client::remote::require_machine(home.path()).is_err() {
+            continue;
+        }
+        Remote::open(home.path())
+            .and_then(|remote| remote.forget())
+            .map_err(|e| {
+                io::Error::other(format!(
+                    "Ignoring this repository, and nothing more is sent. What its sessions shared \
+                     is still there: {e}. Run substate ignore again to remove it."
+                ))
+            })?;
+    }
     writeln!(
         io::stdout(),
-        "Ignoring this repository. Run substate track to start tracking it."
+        "Ignoring this repository. Its sessions on this computer ended, and a team no longer sees \
+         them. Run substate track to start tracking it."
     )
+}
+
+/// Before a login, which shares what it signs in: a person at a terminal
+/// answers here, and an agent is told to ask.
+pub fn ask() -> io::Result<()> {
+    let (home, repository) = current()?;
+    let mut input = io::stdin().lock();
+    if decision(&home, &repository)? != Decision::Undecided || !input.is_terminal() {
+        return check();
+    }
+    write!(io::stdout(), concat!(question!(), " [y/n] "))?;
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    match answer.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => record(&home, &repository, TRACKED),
+        "n" | "no" => {
+            record(&home, &repository, IGNORED)?;
+            Err(io::Error::other(
+                "Ignoring this repository, so not signed in. Run substate track to change that.",
+            ))
+        }
+        _ => Err(io::Error::other(
+            "Not signed in. Run substate login again and answer y or n.",
+        )),
+    }
+}
+
+/// Whether the user ignores the repository a command runs in, if it is one.
+pub fn ignored() -> io::Result<bool> {
+    let Ok((home, repository)) = current() else {
+        return Ok(false);
+    };
+    Ok(decision(&home, &repository)? == Decision::Ignored)
 }
 
 /// Before a session starts: only in a repository the user chose to track.

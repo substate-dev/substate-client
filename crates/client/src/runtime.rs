@@ -15,6 +15,8 @@ use substate_client::remote::{
 };
 use substate_protocol::RepositoryId;
 
+use crate::tracking;
+
 pub struct Home(PathBuf, bool);
 
 const ROUTE: &str = "r-";
@@ -77,6 +79,10 @@ impl Home {
         };
         if bare_start {
             home.outside(&root)?;
+        }
+        // Nothing is sent, read or started in a repository the user ignores.
+        if tracking::decision(&home, &current)? == tracking::Decision::Ignored {
+            return Err(io::Error::other(tracking::IGNORING));
         }
         if let Some(first) = first {
             return home.route(&first, &current, false);
@@ -166,6 +172,36 @@ impl Home {
         let prefix = prefix(current)?;
         Ok(self.0.join(format!("{ROUTE}{prefix}")).try_exists()?
             || self.0.join(format!("{LOCAL}{prefix}")).try_exists()?)
+    }
+
+    /// Every home with a daemon or sessions of this repository, an operator's
+    /// included, which names none.
+    pub fn serving(&self, current: &RepositoryId) -> io::Result<Vec<Self>> {
+        let first = paired_repository(self.path())?;
+        let mut homes = vec![];
+        if first.as_ref() == Some(current) || first.is_none() && configured(self.path())? {
+            homes.push(Self::open(self.0.clone())?);
+        }
+        let prefix = prefix(current)?;
+        for (kind, embedded) in [(ROUTE, false), (LOCAL, true)] {
+            let path = self.0.join(format!("{kind}{prefix}"));
+            if path.try_exists()? {
+                homes.push(Self(Self::open(path)?.0, embedded));
+            }
+        }
+        Ok(homes)
+    }
+
+    /// Stop the daemon and drop the sessions it kept to go on with.
+    pub fn retire(&self) -> io::Result<()> {
+        if let Some(stream) = self.stop()? {
+            crate::exchange(stream, crate::Request::Stop, io::sink())?;
+        }
+        self.wait_for_owner()?;
+        match fs::remove_file(self.checkpoint(false)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// The home this one is in: a repository's own directory is inside the

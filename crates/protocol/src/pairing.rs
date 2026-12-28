@@ -60,6 +60,14 @@ pub struct Grant {
     pub token: String,
 }
 
+/// Where a computer whose user ignores the repository has its sessions there
+/// ended and what they reported removed.
+pub const FORGET: &str = "/pair/forget";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Forget {}
+
 /// Where a paired computer says what it is called, after a login and whenever
 /// its daemon starts. Its owner sees the name in the list they revoke from.
 pub const NAME: &str = "/pair/name";

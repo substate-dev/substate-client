@@ -122,13 +122,15 @@ enum Command {
     /// Track this repository, in every worktree
     #[command(
         long_about = "Track this repository, in every worktree. In a repository that is neither\n\
-            tracked nor ignored, substate start asks for this or substate ignore first."
+            tracked nor ignored, substate start and substate login ask for this or\n\
+            substate ignore first."
     )]
     Track,
     /// Don't track this repository; substate track undoes it
     #[command(
-        long_about = "Don't track this repository, in any worktree. Agents stop offering Substate\n\
-            here until substate track."
+        long_about = "Don't track this repository, in any worktree. This computer's sessions here\n\
+            end, and a team no longer sees them. Agents stop offering Substate here\n\
+            until substate track."
     )]
     Ignore,
     /// Say whether sessions send their titles and what they are doing

@@ -138,7 +138,10 @@ pub(super) fn run(words: &[&str]) -> io::Result<()> {
             home.turn(TITLES, false)?;
             // Sessions running here stop showing theirs now, not on their
             // next wake.
-            if let Some(stream) = Home::private()?.client(false)? {
+            // Where the user ignores the repository, none run.
+            if !crate::tracking::ignored()?
+                && let Some(stream) = Home::private()?.client(false)?
+            {
                 crate::exchange(stream, crate::Request::ForgetTitles, io::sink())?;
             }
         }

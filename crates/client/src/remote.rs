@@ -263,6 +263,7 @@ impl Transport {
                 | pairing::CLOUD
                 | pairing::RENEW
                 | pairing::NAME
+                | pairing::FORGET
                 | GROUPS_PAIRED
         ) {
             request = request.header(wire::GUARD.0, wire::GUARD.1);
@@ -434,6 +435,16 @@ impl Remote {
             self.send(pairing::NAME, &computer, None)?;
         }
         Ok(())
+    }
+
+    /// Have the service end this computer's sessions in its repository and
+    /// drop what they reported.
+    pub fn forget(&self) -> Result<(), &'static str> {
+        if self.repository.is_none() {
+            return Err("an operator's token can't remove it");
+        }
+        self.send(pairing::FORGET, &pairing::Forget {}, None)
+            .map(drop)
     }
 
     pub fn pairing_denied(&self) -> bool {

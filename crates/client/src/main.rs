@@ -332,6 +332,7 @@ fn login(words: &[&str]) -> io::Result<()> {
     let (root, repository) = git_setup::checkout()?;
     let home = Home::base()?;
     home.outside(&root)?;
+    tracking::ask()?;
     let home = home.for_repository(&repository)?;
     let lock = home.lock_file(substate_client::remote::DAEMON_LOCK)?;
     lock.try_lock()
