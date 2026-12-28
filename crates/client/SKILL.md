@@ -145,6 +145,18 @@ user to be signed in: if they aren't, tell them to run `substate login` first. T
 people who share the repository can edit these prompts. Being a role grants
 no permission: ask for what you would ask for anyway.
 
+## Ask the tech lead
+
+When you are unsure about a choice, you can ask for a second opinion. It is
+optional: weigh the answer, and carry on meanwhile. See first that the role
+`tech-lead` has a member: `substate read substate/roles/tech-lead/work`.
+
+1. Run `substate set question/BRANCH '{"ask":"…","options":["…"],"suggest":"…"}'`,
+   worded for someone who hasn't seen the work.
+2. Run `substate set escalate/BRANCH wanted`. The tech lead answers with a line
+   to your listener. If it sets that key to `person`, a person answers on the
+   dashboard: watch the key, then read `question/BRANCH`.
+
 ## Serve a role
 
 A role is a key in the store, such as `substate/roles/fixer`. Define one

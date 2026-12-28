@@ -20,6 +20,11 @@ const FORMER: &str = "substate";
 // so each release can replace the one before. Never trust a heading, a
 // version string or a marker alongside a potentially edited guide.
 const RELEASED: &[(u64, &str)] = &[
+    // 0.1.30
+    (
+        23349,
+        "62704183b0a28682140c85e4379abc89bab9f24f6cb91a1ba177466b68b95550",
+    ),
     // 0.1.29
     (
         22747,
