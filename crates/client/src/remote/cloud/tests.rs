@@ -1,4 +1,5 @@
 use super::*;
+use crate::remote::PAIRED;
 use crate::remote::{Access, Remote};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -96,7 +97,7 @@ fn joined(due: bool) -> tempfile::TempDir {
         renew_at: if due { 0 } else { u64::MAX },
         network: Network::default(),
     };
-    save(home.path(), &machine("first", Some(run))).unwrap();
+    machine("first", Some(run)).save(home.path()).unwrap();
     home
 }
 
@@ -186,10 +187,18 @@ fn a_refused_home_is_left_as_it_was() {
 #[test]
 fn a_paired_home_stays_its_computers() {
     let home = tempfile::tempdir().unwrap();
-    save(home.path(), &machine("laptop", None)).unwrap();
+    machine("laptop", None).save(home.path()).unwrap();
     let joined = join(home.path(), &claude("run-1"), NOWHERE);
     assert_eq!(joined, Ok(Join::Paired));
     assert_eq!(run(home.path()), None);
+}
+
+#[test]
+fn a_signed_in_computer_needs_no_cloud_key() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join("computer.json"), "{}").unwrap();
+    let joined = join(home.path(), &claude("run-1"), NOWHERE);
+    assert_eq!(joined, Ok(Join::Paired));
 }
 
 #[test]

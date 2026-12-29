@@ -19,7 +19,7 @@ isn't running for this work, then go on without it.
 ## Ask before tracking
 
 `substate start` refuses in a repository the user hasn't decided on, and
-says so. So does `substate login`. Then ask the user once, in these words:
+says so. Then ask the user once, in these words:
 
 > Track this repository with Substate? Any team you're in sees its sessions,
 > branches and file names.

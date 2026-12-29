@@ -21,11 +21,14 @@ pub const APPROVE: &str = "/host/api/pair";
 #[serde(deny_unknown_fields)]
 pub struct Start {}
 
-/// A login request that requires an explicit repository choice, even
-/// when no safe remote label is available.
+/// A login request. One for the computer as a whole names no repository. An
+/// older client's requires an explicit repository choice, even when no safe
+/// remote label is available.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RepositoryStart {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub computer: bool,
     #[serde(default)]
     pub choose_repository: bool,
     /// A display suggestion only. The approving owner chooses the repository.
@@ -60,6 +63,30 @@ pub struct Grant {
     pub token: String,
 }
 
+/// Where a signed-in computer gets access to a repository its user tracks,
+/// with the key its login gave it. The answer is a `Grant` for that one.
+pub const CONNECT: &str = "/pair/connect";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Connect {
+    /// What the account or its organisation calls it, ignoring case. One
+    /// that neither has is added by this name.
+    pub repository_name: String,
+}
+
+/// Where a computer that signed in for one repository, before computers had
+/// keys, gets one with that repository's credential. The answer is a `Grant`,
+/// or empty where it gave the `key` of the computer it is.
+pub const COMPUTER: &str = "/pair/computer";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Enrol {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
 /// Where a computer whose user ignores the repository has its sessions there
 /// ended and what they reported removed.
 pub const FORGET: &str = "/pair/forget";
@@ -68,8 +95,8 @@ pub const FORGET: &str = "/pair/forget";
 #[serde(deny_unknown_fields)]
 pub struct Forget {}
 
-/// Where a paired computer says what it is called, after a login and whenever
-/// its daemon starts. Its owner sees the name in the list they revoke from.
+/// Where a computer says what it is called, after a login and whenever a
+/// daemon starts, with its own key or a repository's credential. Its owner sees the name in the list they revoke from.
 pub const NAME: &str = "/pair/name";
 
 #[derive(Serialize, Deserialize)]

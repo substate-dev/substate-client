@@ -2274,7 +2274,8 @@ fn waiting_to_leap() -> (Embedded, Listener, Arc<AtomicBool>) {
 fn a_local_daemon_tells_its_listeners_as_it_stops_after_two_quiet_weeks() {
     let (lab, mut listener, leaps) = waiting_to_leap();
     leaps.store(true, Ordering::Relaxed);
-    lab.status();
+    // It only has to look at its clock: it may stop before it answers.
+    let _ = lab.send(Request::Status);
     assert!(matches!(listener.hears(), Ok(Reply::Quiet)));
 }
 

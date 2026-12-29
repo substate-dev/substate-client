@@ -1,6 +1,6 @@
 //! One exact query per authenticated response. The viewer controls reconnect
 //! and cancellation independently of the daemon's advice stream.
-use super::{Access, EventStream, Remote, checks, keys, pairing, wire};
+use super::{Access, DOWN, EventStream, Remote, checks, keys, pairing, wire};
 use serde::Deserialize;
 use std::io::{self, BufRead, Read};
 
@@ -18,7 +18,6 @@ enum Line {
 }
 
 const INVALID: &str = "invalid status stream";
-const DOWN: &str = "service unavailable";
 const ENDED: &str = "machine access ended";
 
 fn decode(query: &wire::Selector, line: &[u8]) -> Result<Update, &'static str> {

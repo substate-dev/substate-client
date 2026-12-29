@@ -3,6 +3,7 @@
 use super::{Remote, pairing, wire};
 use std::io::{self, BufRead, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::time::Duration;
 use substate_protocol::SessionId;
 
 pub(super) const STALE: &str = "stream requires fresh reports";
@@ -12,6 +13,11 @@ pub struct EventStream(ureq::Agent);
 impl EventStream {
     pub const CHANGED: u8 = 1;
     pub const RESCAN: u8 = 2;
+
+    /// How long to wait before listening again, by how many times in a row it failed.
+    pub fn delay(failures: u32) -> Duration {
+        Duration::from_secs(1 << failures.min(5))
+    }
 }
 
 impl Drop for EventStream {
@@ -135,7 +141,6 @@ mod tests {
     use std::{
         io::{BufReader, Cursor},
         net::{TcpListener, TcpStream},
-        time::Duration,
     };
     use substate_protocol::groups::{self, Request};
     const TIMEOUT: Option<Duration> = Some(Duration::from_secs(3));

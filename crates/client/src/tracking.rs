@@ -75,6 +75,10 @@ fn current() -> io::Result<(Home, RepositoryId)> {
 pub fn track() -> io::Result<()> {
     let (home, repository) = current()?;
     record(&home, &repository, TRACKED)?;
+    // One deleted from the workspace comes back only by this.
+    for home in home.serving(&repository)? {
+        home.renounce()?;
+    }
     writeln!(
         paint::Lines::new(io::stdout().lock(), paint::wanted()),
         "Tracking this repository.\n  substate start   begin a session in this checkout"
@@ -121,14 +125,14 @@ pub fn ignore() -> io::Result<()> {
         if substate_client::remote::require_machine(home.path()).is_err() {
             continue;
         }
-        Remote::open(home.path())
-            .and_then(|remote| remote.forget())
-            .map_err(|e| {
-                io::Error::other(format!(
-                    "Ignoring this repository, and nothing more is sent. What its sessions shared \
-                     is still there: {e}. Run substate ignore again to remove it."
-                ))
-            })?;
+        if let Err(e) = Remote::open(home.path()).and_then(|remote| remote.forget())
+            && !home.renounce()?
+        {
+            return Err(io::Error::other(format!(
+                "Ignoring this repository, and nothing more is sent. What its sessions shared \
+                 is still there: {e}. Run substate ignore again to remove it."
+            )));
+        }
     }
     writeln!(
         io::stdout(),
@@ -137,10 +141,9 @@ pub fn ignore() -> io::Result<()> {
     )
 }
 
-/// Before a session starts or a login, which shares what it signs in: a
-/// person at a terminal answers here, and an agent is told to ask, at a
-/// terminal of its own too. `command` is what they ran.
-pub fn ask(command: &str) -> io::Result<()> {
+/// Before a session starts: a person at a terminal answers here, and an agent
+/// is told to ask, at a terminal of its own too.
+pub fn ask() -> io::Result<()> {
     // Outside a Git repository, start reports its own error.
     let Ok((home, repository)) = current() else {
         return Ok(());
@@ -164,9 +167,9 @@ pub fn ask(command: &str) -> io::Result<()> {
                 "Ignoring this repository. Run substate track to change that.",
             ))
         }
-        _ => Err(io::Error::other(format!(
-            "Nothing was shared or started. Run substate {command} again and answer y or n."
-        ))),
+        _ => Err(io::Error::other(
+            "Nothing was shared or started. Run substate start again and answer y or n.",
+        )),
     }
 }
 

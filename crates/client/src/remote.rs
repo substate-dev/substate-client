@@ -2,8 +2,10 @@
 //! existing loopback configuration and paired machines use the same transport.
 mod analytics;
 mod cloud;
+mod computer;
 pub use analytics::{UsageListener, record_usage};
 pub use cloud::{Environment, Join, KEY_VARIABLE, join, run as cloud_run};
+pub use computer::{connect, disconnect, enrol, refused, signed_in, standing};
 mod events;
 mod groups;
 mod login;
@@ -18,9 +20,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::{
-    fs,
+    fs::{self, OpenOptions},
     io::BufReader,
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -33,15 +35,19 @@ use substate_protocol::{
 };
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
+/// What a request that got no answer from the service says.
+pub const DOWN: &str = "service unavailable";
+
 /// What a write the service refused for what it holds now says.
 pub const CONFLICT: &str = "key conflict. Check the current version with substate read KEY --json";
-pub const PAIRING_DENIED: &str = "machine access denied. To sign in again, run substate login with a fresh private SUBSTATE_HOME";
+pub const PAIRING_DENIED: &str = "this computer's access to this repository was taken away. If the \
+computer was revoked, run substate login. If the repository was deleted and the user wants it back, \
+run substate track";
 const HOSTED: &str = "https://substate.dev";
 
-// The home's files. A login publishes PAIRED through PAIRING; an operator's
-// home holds OPERATOR_TOKEN, PORT and CERTIFICATE in its place.
+// The files of a repository's home, which holds its access in PAIRED. An
+// operator's home holds OPERATOR_TOKEN, PORT and CERTIFICATE in its place.
 const PAIRED: &str = "paired.json";
-const PAIRING: &str = "paired.tmp";
 const OPERATOR_TOKEN: &str = "token";
 const PORT: &str = "port";
 const CERTIFICATE: &str = "cert.pem";
@@ -54,7 +60,7 @@ pub const STARTUP_LOCK: &str = "startup.lock";
 /// Held by whoever joins with a cloud key or renews its token.
 const CLOUD_LOCK: &str = "cloud.lock";
 
-// Only private directories with this exact shape can coexist with a new pairing.
+/// Starts the directory of a repository whose sessions stay on this computer.
 pub const LOCAL: &str = "l-";
 /// Which repositories the user chose to track or ignore. Not a credential.
 pub const TRACKING: &str = "repositories";
@@ -75,14 +81,7 @@ pub fn valid_prefix(s: &str) -> bool {
 }
 
 pub fn configured(home: &Path) -> std::io::Result<bool> {
-    for file in [
-        PAIRED,
-        OPERATOR_TOKEN,
-        PAIRING,
-        PORT,
-        CERTIFICATE,
-        CHECKPOINT,
-    ] {
+    for file in [PAIRED, OPERATOR_TOKEN, PORT, CERTIFICATE, CHECKPOINT] {
         match home.join(file).symlink_metadata() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => return Err(e),
@@ -97,7 +96,7 @@ pub fn configured(home: &Path) -> std::io::Result<bool> {
 pub fn require_machine(home: &Path) -> std::io::Result<()> {
     if !home.join(PAIRED).try_exists()? && !home.join(OPERATOR_TOKEN).try_exists()? {
         return Err(std::io::Error::other(
-            "this needs an account: run substate login in this Git worktree. Without one, \
+            "this needs an account: run substate login. Without one, \
              substate start and substate watch still work on this computer",
         ));
     }
@@ -115,8 +114,41 @@ struct Machine {
     cloud: Option<cloud::Run>,
 }
 
+impl Machine {
+    fn save(&self, home: &Path) -> Result<(), &'static str> {
+        validate_token(&self.token)?;
+        replace(home, PAIRED, self)
+    }
+}
+
+/// Replace a private file whole. The caller holds the lock on it.
+fn replace(home: &Path, name: &str, value: &impl Serialize) -> Result<(), &'static str> {
+    let tmp = home.join(format!("{name}.tmp"));
+    let _ = fs::remove_file(&tmp);
+    let written = OpenOptions::new()
+        .mode(0o600)
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut file| {
+            serde_json::to_writer(&mut file, value)?;
+            file.sync_all()?;
+            fs::rename(&tmp, home.join(name))
+        });
+    if written.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    written.map_err(|_| "cannot save this computer's sign-in")
+}
+
+/// What this computer calls itself, if its hostname says anything.
+fn hostname() -> Option<pairing::Computer> {
+    let host = rustix::system::uname();
+    pairing::Computer::from_hostname(host.nodename().to_str().ok()?)
+}
+
 // Never take a URL from a checkout, challenge or environment variable.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 enum Endpoint {
     Hosted,
     Local { port: u16, certificate: Vec<u8> },
@@ -229,7 +261,7 @@ impl Transport {
                 events::STALE
             }
             ureq::Error::StatusCode(409) => CONFLICT,
-            _ => "service unavailable",
+            _ => DOWN,
         }
     }
 
@@ -268,6 +300,8 @@ impl Transport {
                 | pairing::RENEW
                 | pairing::NAME
                 | pairing::FORGET
+                | pairing::CONNECT
+                | pairing::COMPUTER
                 | GROUPS_PAIRED
         ) {
             request = request.header(wire::GUARD.0, wire::GUARD.1);
@@ -433,8 +467,7 @@ impl Remote {
     pub fn introduce(&self) -> Result<(), &'static str> {
         if self.repository.is_some()
             && matches!(self.access, Access::Fixed(_))
-            && let Ok(host) = rustix::system::uname().nodename().to_str()
-            && let Some(computer) = pairing::Computer::from_hostname(host)
+            && let Some(computer) = hostname()
         {
             self.send(pairing::NAME, &computer, None)?;
         }

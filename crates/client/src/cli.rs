@@ -32,14 +32,14 @@ const MORE: &str = "More";
 
 const AFTER: &str = "\
 Start in a repository with substate track, then substate start. To share
-with your workspace, run substate login in each repository first, and give
-each linked worktree a session of its own. The client keeps its files in
+with your workspace, run substate login once on this computer. Give each
+linked worktree a session of its own. The client keeps its files in
 ~/.substate, or SUBSTATE_HOME when set to an absolute directory.
 
 Without a login, sessions send nothing, and start only asks GitHub whether a
 new release is out. With one, login, start and end also send the command,
 whether it worked and an ID that names no account to PostHog EU. Set SUBSTATE_ANALYTICS=0 to opt out.
-Local diagnostics stay on this computer. Colour shows only at a terminal:
+Local diagnostics stay on this computer. Colour shows only at a terminal, and
 --color never or NO_COLOR turns it off.";
 
 #[derive(Parser)]
@@ -122,8 +122,8 @@ enum Command {
     /// Track this repository, in every worktree
     #[command(
         long_about = "Track this repository, in every worktree. In a repository that is neither\n\
-            tracked nor ignored, substate start and substate login ask for this or\n\
-            substate ignore first."
+            tracked nor ignored, substate start asks for this or substate ignore\n\
+            first. In one that was deleted from your workspace, this adds it again."
     )]
     Track,
     /// Don't track this repository; substate track undoes it
@@ -148,9 +148,9 @@ enum Command {
     },
     /// Sign in from this worktree
     #[command(
-        long_about = "Sign in from this worktree. Confirm the repository in the browser, or create\n\
-            one. Its linked worktrees are covered too, and the repository counts as\n\
-            tracked."
+        long_about = "Sign this computer in, once and from any directory. Each repository you\n\
+            track joins your workspace at its next substate start, by the name of its\n\
+            Git remote."
     )]
     Login {
         /// Sign in to a local HTTPS test service on this port.

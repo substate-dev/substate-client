@@ -31,7 +31,7 @@ mod watch;
 use live::Line;
 use runtime::Home;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::process::getppid;
+use rustix::process::{Pid, getppid};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::io::{self, BufRead, Read, Write};
@@ -187,6 +187,32 @@ fn exchange(stream: UnixStream, request: Request, out: impl Write) -> io::Result
     communicate(stream, request, None, out)
 }
 
+/// Wait until there is something to read. A tool can disappear without
+/// killing its wait subprocess: end on reparenting, even if no wake ever arrives.
+fn readable(stream: &UnixStream, caller: Option<Pid>) -> io::Result<()> {
+    let mut fds = [PollFd::new(stream, PollFlags::IN)];
+    let timeout = Timespec {
+        tv_sec: 1,
+        tv_nsec: 0,
+    };
+    loop {
+        let ready = poll(&mut fds, Some(&timeout))?;
+        tended(caller)?;
+        if ready != 0 {
+            return Ok(());
+        }
+    }
+}
+
+/// Refuse to go on once the process that started this one has gone.
+fn tended(caller: Option<Pid>) -> io::Result<()> {
+    if getppid() == caller {
+        Ok(())
+    } else {
+        Err(io::Error::other("wait caller exited"))
+    }
+}
+
 fn communicate(
     stream: UnixStream,
     request: Request,
@@ -201,22 +227,7 @@ fn communicate(
     let mut replies = listener::Replies::open(stream, request, home)?;
     loop {
         if replies.blocking && !replies.buffered() {
-            // A tool can disappear without killing its wait subprocess. Close
-            // the subscription on reparenting, even if no wake ever arrives.
-            let mut fds = [PollFd::new(replies.stream(), PollFlags::IN)];
-            let timeout = Timespec {
-                tv_sec: 1,
-                tv_nsec: 0,
-            };
-            loop {
-                let ready = poll(&mut fds, Some(&timeout))?;
-                if getppid() != caller {
-                    return Err(io::Error::other("wait caller exited"));
-                }
-                if ready != 0 {
-                    break;
-                }
-            }
+            readable(replies.stream(), caller)?;
         }
         let Some(reply) = replies.next()? else {
             continue;
@@ -329,23 +340,28 @@ fn login(words: &[&str]) -> io::Result<()> {
     if fixture_mode()? {
         return Err(io::Error::other("login requires a live worktree"));
     }
-    let (root, repository) = git_setup::checkout()?;
     let home = Home::base()?;
-    home.outside(&root)?;
-    tracking::ask("login")?;
-    let home = home.for_repository(&repository)?;
-    if substate_client::remote::paired_repository(home.path())?.is_some() {
-        return Err(io::Error::other(
-            "already signed in for this repository. Run substate start",
-        ));
+    if let Ok((root, _)) = git_setup::checkout() {
+        home.outside(&root)?;
     }
     let mut out = paint::Lines::new(io::stdout().lock(), paint::wanted());
+    if home.stands()? {
+        connect(None)?;
+        return writeln!(
+            out,
+            "This computer is already signed in.\n  substate start   begin a session in this checkout"
+        );
+    }
     let mut held = None;
     let ready = || home.take().map(|taken| held = Some(taken));
-    substate_client::remote::pair(home.path(), repository, &root, local, ready, &mut out)?;
+    substate_client::remote::pair(home.path(), local, ready, &mut out)?;
+    // The page that approved this shows the repository. If this fails, the
+    // first start asks again and says why.
+    let _ = connect(None);
     writeln!(
         out,
-        "Signed in.\n  substate start   share this checkout's branch, file names and changed line ranges, never code"
+        "Signed in. This covers every repository you track on this computer.\n  \
+         substate start   share a checkout's branch, file names and changed line ranges, never code"
     )?;
     if held.is_some_and(|(_, ended)| ended) {
         writeln!(
@@ -451,7 +467,7 @@ fn request_for(dir: &Path, action: Action, json: bool, labelled: bool) -> io::Re
     let id = identity::session_in(dir)?;
     let fixture = fixture_mode()?;
     if action.starts() && !fixture {
-        tracking::ask("start")?;
+        tracking::ask()?;
     }
     if fixture {
         Scenario::login().actor(&id).map_err(io::Error::other)?;
@@ -632,6 +648,12 @@ static ADDED: AtomicBool = AtomicBool::new(false);
 
 fn send_request(args: &[&str], request: Request, out: impl Write) -> io::Result<()> {
     let starts = args.first() == Some(&"start");
+    if starts && let Request::Session { action, .. } = &request {
+        connect(match action {
+            Action::StartWith(labels) => labels.repository_name.clone(),
+            _ => None,
+        })?;
+    }
     let home = Home::select(starts)?;
     // Commands act as the checkout's session, which only a start begins.
     let checkout_command = !starts && matches!(request, Request::Session { fixture: false, .. });
@@ -699,6 +721,26 @@ fn send_request(args: &[&str], request: Request, out: impl Write) -> io::Result<
             writeln!(io::stdout(), "stopped{why}")
         }
     }
+}
+
+/// Once signed in, and before a session starts: get this computer access to
+/// the repository here if its user tracks it, without asking anyone. A label
+/// the session was given goes before the name of the Git remote.
+fn connect(label: Option<String>) -> io::Result<()> {
+    if fixture_mode()? {
+        return Ok(());
+    }
+    let Ok((root, repository)) = git_setup::checkout() else {
+        return Ok(());
+    };
+    let home = Home::base()?;
+    if tracking::decision(&home, &repository)? != tracking::Decision::Tracked {
+        return Ok(());
+    }
+    home.outside(&root)?;
+    let name = label.filter(|label| !label.is_empty());
+    let name = name.or_else(|| substate_observation::repository_name(&root));
+    home.gain_access(repository, name)
 }
 
 fn started(home: &Home) -> io::Result<()> {

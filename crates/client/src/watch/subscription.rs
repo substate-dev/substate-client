@@ -6,7 +6,7 @@ use rustix::process::{Pid, getppid};
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
-use substate_client::remote::Update;
+use substate_client::remote::{DOWN, Update};
 use substate_protocol::wire::{Selector, Viewer};
 
 struct Registration {
@@ -148,7 +148,7 @@ impl Reader {
                         verify()?;
                         print(update)?;
                     }
-                    Err("service unavailable") => break,
+                    Err(DOWN) => break,
                     Err(message) => return Err(io::Error::other(message)),
                 }
             }

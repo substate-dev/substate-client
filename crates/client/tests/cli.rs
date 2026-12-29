@@ -1362,28 +1362,11 @@ fn fails_in(dir: &Path, command: &mut Command) -> String {
     Started::from(command.current_dir(dir)).fails()
 }
 
-/// What signing in from this repository fails with, once its user chose to
-/// track it.
-#[track_caller]
-fn login_fails(dir: &Path, run: &Run, login: &mut Command) -> String {
-    let mut track = run.command("track");
-    track.env_remove("SUBSTATE_FIXTURE");
-    let home = login.get_envs().find(|(name, _)| *name == "SUBSTATE_HOME");
-    match home.and_then(|(_, home)| home) {
-        Some(home) => track.env("SUBSTATE_HOME", home),
-        None => track.env_remove("SUBSTATE_HOME"),
-    };
-    assert!(Started::from(track.current_dir(dir)).finish().ok);
-    fails_in(dir, login)
-}
-
-/// A directory to sign in from, a repository or not.
-fn directory(run: &Run, repository: bool) -> PathBuf {
+/// A repository to sign in from.
+fn directory(run: &Run) -> PathBuf {
     let dir = run.user().join("repo");
     fs::create_dir(&dir).unwrap();
-    if repository {
-        worktrees::git(&dir, &["init", "-q"]);
-    }
+    worktrees::git(&dir, &["init", "-q"]);
     dir
 }
 
@@ -1394,35 +1377,43 @@ fn login_is_listed_and_a_local_one_needs_its_certificate() {
     assert!(run.fails("login --local 8443").contains("--cert <FILE>"));
 }
 
+/// Neither the directory nor a decision to track it matters.
 #[test]
-fn login_outside_a_worktree_says_so_without_the_path() {
+fn login_works_outside_a_repository_and_in_one_nobody_tracks() {
     let run = Run::new();
-    let dir = directory(&run, false);
-    let said = fails_in(&dir, run.command(LOCAL).env_remove("SUBSTATE_FIXTURE"));
-    assert!(said.contains("Git worktree") && said.contains("git status"));
-    assert!(!said.contains(dir.to_str().unwrap()));
+    let repository = Repo::new();
+    for dir in [run.user(), &repository.main] {
+        let said = fails_in(dir, &mut run.plain(LOCAL));
+        assert!(said.contains("certificate"), "{said}");
+    }
 }
 
 #[test]
 fn login_reads_the_certificate_before_it_contacts_a_service() {
     let run = Run::new();
-    let dir = directory(&run, true);
+    let dir = directory(&run);
     let login = &mut run.command(LOCAL);
-    let said = login_fails(&dir, &run, login.env_remove("SUBSTATE_FIXTURE"));
+    let said = fails_in(&dir, login.env_remove("SUBSTATE_FIXTURE"));
     assert!(said.contains("certificate"), "{said}");
-    assert!(none_exist(&run.home, &["paired.json", "daemon.sock"]));
+    assert!(none_exist(
+        &run.home,
+        &["computer.json", "paired.json", "daemon.sock"]
+    ));
 }
 
 #[test]
 fn login_never_uses_or_shows_what_a_home_already_holds() {
     let run = with_home(0o700);
-    let (dir, token) = (directory(&run, true), run.home.join("token"));
+    let (dir, token) = (directory(&run), run.home.join("token"));
     fs::write(&token, "operator-grant").unwrap();
     let login = &mut run.command(LOCAL);
-    let said = login_fails(&dir, &run, login.env_remove("SUBSTATE_FIXTURE"));
+    let said = fails_in(&dir, login.env_remove("SUBSTATE_FIXTURE"));
     assert!(said.contains("fresh private") && !said.contains("operator-grant"));
     assert!(fs::read_to_string(token).unwrap() == "operator-grant");
-    assert!(none_exist(&run.home, &["paired.json", "daemon.sock"]));
+    assert!(none_exist(
+        &run.home,
+        &["computer.json", "paired.json", "daemon.sock"]
+    ));
 }
 
 #[test]
@@ -1463,7 +1454,7 @@ fn explicit_home_overrides_the_default_without_touching_a_neighbour() {
 #[test]
 fn login_creates_a_private_default_home_without_configuring_tools_or_starting_work() {
     let run = Run::new();
-    let said = login_fails(&directory(&run, true), &run, &mut run.plain(LOCAL));
+    let said = fails_in(&directory(&run), &mut run.plain(LOCAL));
     let (home, tools) = (run.default_home(), [".agents", ".codex", ".claude"]);
     assert!(said.contains("certificate"), "{said}");
     assert_eq!(mode(&home), 0o700);
@@ -1960,69 +1951,107 @@ fn a_new_line_is_no_longer_old() {
     assert_eq!(doing.told(), None);
 }
 
-/// Pairs a home with a repository, as signing in does.
-fn grant(home: &Path, repo: &Repo) {
-    let path = home.join("paired.json");
-    let (_, repository) = substate_observation::discover(&repo.main).unwrap();
-    let data = json!({"repository":repository,"token":"fake","endpoint":"Hosted"});
-    fs::write(&path, data.to_string()).unwrap();
+/// Keeps a private file in a home.
+fn keep(path: &Path, data: &Value) {
+    fs::write(path, data.to_string()).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
-/// A user paired with one repository.
-fn paired() -> (Run, Repo) {
-    let (run, repo) = (Run::new(), Repo::new());
-    assert!(login_fails(&repo.main, &run, &mut run.plain(LOCAL)).contains("certificate"));
-    grant(&run.default_home(), &repo);
-    (run, repo)
+/// A service that nothing answers for.
+fn nowhere() -> Value {
+    json!({"Local":{"port":1,"certificate":[0]}})
 }
 
-/// Another repository that the user began to pair, and its own home.
-fn second(run: &Run) -> (Repo, PathBuf) {
+/// Gives a home access to a repository, as its first start does.
+fn grant(home: &Path, repo: &Repo) {
+    let (_, repository) = substate_observation::discover(&repo.main).unwrap();
+    let data = json!({"repository":repository,"token":"fake","endpoint":nowhere()});
+    keep(&home.join("paired.json"), &data);
+}
+
+/// A user whose computer is signed in.
+fn signed_in() -> Run {
+    let run = Run::new();
+    fs::create_dir(run.default_home()).unwrap();
+    fs::set_permissions(run.default_home(), fs::Permissions::from_mode(0o700)).unwrap();
+    let data = json!({"endpoint":nowhere(),"key":"fake"});
+    keep(&run.default_home().join("computer.json"), &data);
+    run
+}
+
+/// A tracked repository, perhaps with a remote, whose start asked for access.
+fn asks(run: &Run, remote: bool) -> (Repo, String) {
     let repo = Repo::new();
-    worktrees::git(&repo.linked, &["checkout", "-q", "--detach", &repo.base]);
-    assert!(login_fails(&repo.main, run, &mut run.plain(LOCAL)).contains("certificate"));
+    if remote {
+        let url = "https://github.com/example/payments.git";
+        worktrees::git(&repo.main, &["remote", "add", "origin", url]);
+    }
+    assert!(
+        Started::from(run.plain("track").current_dir(&repo.main))
+            .finish()
+            .ok
+    );
+    let said = fails_in(&repo.main, &mut run.plain("start"));
+    (repo, said)
+}
+
+/// The home that a repository's start made.
+fn routed(run: &Run) -> PathBuf {
     let mut homes = fs::read_dir(run.default_home()).unwrap();
     let home = homes.find_map(|entry| {
         let entry = entry.unwrap();
         let routed = entry.file_name().to_str().unwrap().starts_with("r-");
         routed.then(|| entry.path())
     });
-    (repo, home.unwrap())
+    home.unwrap()
 }
 
 #[test]
-fn a_linked_worktree_belongs_to_its_repositorys_pairing() {
-    let (run, first) = paired();
-    let said = fails_in(&first.linked, &mut run.plain(LOCAL));
+fn a_computer_signs_in_only_once() {
+    let run = signed_in();
+    let mut login = run.plain(LOCAL);
+    let said = Started::from(login.current_dir(run.user())).prints();
     assert!(said.contains("already signed in"), "{said}");
 }
 
 #[test]
-fn a_repository_with_no_pairing_is_pointed_to_login() {
-    let (run, _first) = paired();
-    let said = fails_in(&Repo::new().main, &mut run.plain("report"));
-    assert!(said.contains("substate login"), "{said}");
+fn a_tracked_repositorys_start_asks_for_access_by_itself() {
+    let run = signed_in();
+    let (_repo, said) = asks(&run, true);
+    assert!(said.contains("service unavailable"), "{said}");
+    assert_eq!(mode(&routed(&run)), 0o700);
 }
 
 #[test]
-fn a_second_repository_gets_a_private_home_and_leaves_the_first() {
-    let (run, _first) = paired();
-    let pairing = run.default_home().join("paired.json");
-    let before = fs::read(&pairing).unwrap();
-    let (repo, home) = second(&run);
-    grant(&home, &repo);
-    assert!(fails_in(&repo.linked, &mut run.plain(LOCAL)).contains("already signed in"));
-    assert_eq!(mode(&home), 0o700);
-    assert!(fs::read(pairing).unwrap() == before);
+fn a_repository_without_a_remote_needs_a_name() {
+    let run = signed_in();
+    let (repo, said) = asks(&run, false);
+    let mut named = run.plain("start --repository-name payments");
+    assert!(said.contains("--repository-name NAME"), "{said}");
+    assert!(fails_in(&repo.main, &mut named).contains("service unavailable"));
+}
+
+#[test]
+fn a_repository_nobody_decided_on_is_not_connected() {
+    let run = signed_in();
+    let said = fails_in(&Repo::new().main, &mut run.plain("start"));
+    assert!(said.contains("doesn't track this repository yet"), "{said}");
+}
+
+#[test]
+fn a_repository_that_has_not_started_is_pointed_to_start() {
+    let run = signed_in();
+    let said = fails_in(&Repo::new().main, &mut run.plain("report"));
+    assert!(said.contains("substate start"), "{said}");
 }
 
 #[test]
 fn a_misplaced_credential_never_selects_the_wrong_workspace() {
-    let (run, first) = paired();
-    let (repo, home) = second(&run);
-    grant(&home, &first);
-    let said = fails_in(&repo.linked, &mut run.plain(LOCAL));
+    let run = signed_in();
+    let (repo, _) = asks(&run, true);
+    grant(&routed(&run), &Repo::new());
+    worktrees::git(&repo.linked, &["checkout", "-q", "--detach", &repo.base]);
+    let said = fails_in(&repo.linked, &mut run.plain("report"));
     assert!(said.contains("another repository"), "{said}");
 }
 

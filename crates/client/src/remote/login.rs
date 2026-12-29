@@ -1,72 +1,24 @@
 //! A challenge is never a credential. Only the approved grant is persisted,
-//! together with its TLS destination and the local Git common-directory ID.
-use super::{DAEMON_LOCK, Endpoint, Machine, PAIRED, PAIRING, STARTUP_LOCK, validate_token};
-use std::fs::{self, OpenOptions};
+//! together with its TLS destination.
+use super::{CERTIFICATE, Endpoint, OPERATOR_TOKEN, PORT, computer::Computer};
+use std::fs;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use substate_protocol::{
-    RepositoryId,
-    pairing::{Challenge, Grant, POLL, Poll, RepositoryStart, START},
-};
+use substate_protocol::pairing::{Challenge, Grant, POLL, Poll, RepositoryStart, START};
 
 const HOME: &str = "login requires a fresh private SUBSTATE_HOME without existing credentials";
 const INVALID: &str = "invalid login challenge";
 const EXPIRED: &str = "login expired. Run substate login again";
 
+/// An operator's home already has access of another kind.
 fn fresh(home: &Path) -> Result<(), &'static str> {
-    for entry in fs::read_dir(home).map_err(|_| HOME)? {
-        let entry = entry.map_err(|_| HOME)?;
-        let name = entry.file_name();
-        // The base daemon lock excludes active local observers during pairing.
-        if name
-            .to_str()
-            .and_then(|s| s.strip_prefix(super::LOCAL))
-            .is_some_and(super::valid_prefix)
-            && entry.file_type().map_err(|_| HOME)?.is_dir()
-        {
-            continue;
-        }
-        // The counting values outlive a failed or repeated login: neither is a credential.
-        if name != DAEMON_LOCK
-            && name != STARTUP_LOCK
-            && name != super::CLOUD_LOCK
-            && name != super::analytics::INSTALL
-            && name != super::analytics::KEPT_ACCOUNT
-            && name != super::TRACKING
-            && name != super::TITLES
-            && name != super::OFFERED
-            && name != super::UPDATES
-            && name != super::UPDATE_LOCK
-            && name != super::UPDATE_LOOKED
-        {
+    for file in [OPERATOR_TOKEN, PORT, CERTIFICATE] {
+        if home.join(file).try_exists().map_err(|_| HOME)? {
             return Err(HOME);
         }
     }
     Ok(())
-}
-
-fn install(home: &Path, machine: &Machine) -> Result<(), &'static str> {
-    validate_token(&machine.token)?;
-    fresh(home)?;
-    // Publish a complete file without replacing an existing grant, even if
-    // a second writer appears between the freshness check and publication.
-    let tmp = home.join(PAIRING);
-    let mut file = OpenOptions::new()
-        .mode(0o600)
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(|_| HOME)?;
-    let result = (|| {
-        serde_json::to_writer(&mut file, machine).map_err(|_| "cannot save machine credentials")?;
-        file.sync_all()
-            .map_err(|_| "cannot save machine credentials")?;
-        fs::hard_link(&tmp, home.join(PAIRED)).map_err(|_| HOME)
-    })();
-    let _ = fs::remove_file(tmp);
-    result
 }
 
 fn valid_code(code: &str) -> bool {
@@ -118,13 +70,12 @@ fn approve(
     Err(EXPIRED)
 }
 
-/// `ready` runs once the service has answered, before the code is shown: the
-/// caller takes the daemon lock there, so that a concurrent start cannot see
-/// partial setup and a login that never began ends no local session.
+/// Sign this computer in, for every repository its user tracks. `ready` runs
+/// once the service has answered, before the code is shown: the caller takes
+/// the daemon lock there, so that a concurrent start cannot see partial setup
+/// and a login that never began ends no local session.
 pub fn pair(
     home: &Path,
-    repository: RepositoryId,
-    root: &Path,
     local: Option<(u16, &Path)>,
     ready: impl FnOnce() -> std::io::Result<()>,
     out: &mut impl Write,
@@ -140,23 +91,15 @@ pub fn pair(
         }
     };
     let transport = endpoint.connect();
-    let request = RepositoryStart {
-        choose_repository: true,
-        repository_name: substate_observation::repository_name(root),
-    };
     super::analytics::forget_account(home);
-    let result = finish(home, repository, endpoint, &transport, &request, ready, out);
-    if result.is_ok()
-        && let Ok(remote) = super::Remote::open(home)
-    {
-        // The daemon says it again when it starts.
-        let _ = remote.introduce();
+    let result = finish(home, endpoint, &transport, ready, out);
+    if let Ok(computer) = &result {
+        // Each repository's daemon says it again when it starts.
+        computer.introduce(&transport);
     }
     if super::analytics::analytics_enabled() {
-        if result.is_ok()
-            && let Ok(remote) = super::Remote::open(home)
-        {
-            remote.adopt_account(home);
+        if let Ok(computer) = &result {
+            computer.remote(&transport).adopt_account(home);
         }
         transport.usage(substate_protocol::analytics::Completion {
             command: substate_protocol::analytics::Command::Login,
@@ -164,21 +107,24 @@ pub fn pair(
             install: super::analytics::identity(home),
         });
     }
-    result
+    result.map(drop)
 }
 
 fn finish(
     home: &Path,
-    repository: RepositoryId,
     endpoint: Endpoint,
     transport: &super::Transport,
-    request: &RepositoryStart,
     ready: impl FnOnce() -> std::io::Result<()>,
     out: &mut impl Write,
-) -> std::io::Result<()> {
+) -> std::io::Result<Computer> {
     let refused = std::io::Error::other::<&'static str>;
+    let request = RepositoryStart {
+        computer: true,
+        choose_repository: false,
+        repository_name: None,
+    };
     let challenge = transport
-        .post(START, request, None)
+        .post(START, &request, None)
         .and_then(|challenge| challenge.ok_or(INVALID))
         .map_err(refused)?;
     ready()?;
@@ -194,24 +140,21 @@ fn finish(
         |poll| transport.post(POLL, poll, None),
     )
     .map_err(refused)?;
-    install(
-        home,
-        &Machine {
-            endpoint,
-            token: grant.token,
-            repository,
-            cloud: None,
-        },
-    )
-    .map_err(refused)
+    let computer = Computer {
+        endpoint,
+        key: grant.token,
+    };
+    computer.save(home).map_err(refused)?;
+    Ok(computer)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remote::Remote;
+    use crate::remote::{Machine, PAIRED, Remote};
     use std::io::BufWriter;
     use std::os::unix::fs::PermissionsExt;
+    use substate_protocol::RepositoryId;
 
     fn challenge() -> Challenge {
         Challenge {
@@ -296,29 +239,12 @@ mod tests {
     /// A home this machine was given a grant in.
     fn granted() -> tempfile::TempDir {
         let home = tempfile::tempdir().unwrap();
-        install(home.path(), &machine("machine-grant")).unwrap();
+        machine("machine-grant").save(home.path()).unwrap();
         home
     }
 
     #[test]
-    fn a_home_used_before_an_account_can_sign_in() {
-        let home = tempfile::tempdir().unwrap();
-        for file in [
-            DAEMON_LOCK,
-            STARTUP_LOCK,
-            super::super::TRACKING,
-            super::super::UPDATES,
-            super::super::UPDATE_LOCK,
-            super::super::UPDATE_LOOKED,
-        ] {
-            fs::write(home.path().join(file), "").unwrap();
-        }
-        fs::create_dir(home.path().join("l-0123456789ab")).unwrap();
-        assert!(fresh(home.path()).is_ok());
-    }
-
-    #[test]
-    fn a_home_with_a_credential_cannot_sign_in() {
+    fn an_operators_home_cannot_sign_in() {
         let home = tempfile::tempdir().unwrap();
         fs::write(home.path().join("token"), "").unwrap();
         assert!(fresh(home.path()).is_err());
@@ -342,15 +268,6 @@ mod tests {
         assert!(remote.token().unwrap() == "machine-grant");
         assert_eq!(repository.0, "local-original");
         assert_eq!(remote.transport.origin, "https://substate.dev");
-    }
-
-    #[test]
-    fn a_grant_cannot_be_overwritten() {
-        let home = granted();
-        let replaced = install(home.path(), &machine("replacement"));
-        let remote = Remote::open(home.path()).unwrap();
-        assert!(replaced.is_err());
-        assert!(remote.token().unwrap() == "machine-grant");
     }
 
     #[test]

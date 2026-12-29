@@ -28,7 +28,7 @@ use std::time::Duration;
 use substate_client::{
     fixture::{FakeService, Scenario},
     output,
-    remote::{PAIRING_DENIED, Remote, UsageListener},
+    remote::{DOWN, PAIRING_DENIED, Remote, UsageListener},
 };
 use substate_observation::Clash;
 use substate_protocol::{
@@ -272,7 +272,7 @@ impl Subscription {
             if self.waits() {
                 return Some(true);
             }
-            let _ = send(stream, &Reply::Error("service unavailable".into()));
+            let _ = send(stream, &Reply::Error(DOWN.into()));
             return Some(false);
         }
         if self.action == Action::End {
@@ -1006,7 +1006,7 @@ impl<S: Connection> Daemon<'_, S> {
                 }
                 return Ok(false);
             }
-            Err("service unavailable") if sub.waits() => {
+            Err(DOWN) if sub.waits() => {
                 sub.invalidated = true;
                 if let Some(b) = &mut session.binding {
                     b.connection(false, clock(), &mut self.trace, &sub.id);
@@ -1331,7 +1331,7 @@ trait Connection: Service {
         None
     }
 
-    fn introduce(&self) {}
+    fn introduce(&self, _: &Home) {}
 
     fn pairing_denied(&self) -> bool {
         false
@@ -1376,10 +1376,19 @@ fn persist<E>(
 impl Connection for Remote {
     // On its own thread: no session waits for it. Every session reconnects
     // as the daemon starts, so a busy service may refuse the first attempts.
-    fn introduce(&self) {
-        let remote = self.clone();
-        let _ = std::thread::Builder::new()
-            .spawn(move || persist([2, 10, 60, 300], std::thread::sleep, || remote.introduce()));
+    fn introduce(&self, home: &Home) {
+        let (remote, homes) = (self.clone(), vec![home.path().to_owned()]);
+        let Ok(base) = Home::open(homes[0].clone()).and_then(Home::shared) else {
+            return;
+        };
+        let _ = std::thread::Builder::new().spawn(move || {
+            persist([2, 10, 60, 300], std::thread::sleep, || {
+                let named = remote.introduce();
+                // One signed in for this repository alone, by an older client.
+                let enrolled = substate_client::remote::enrol(base.path(), &homes);
+                enrolled.and(named)
+            });
+        });
     }
 
     fn listen_usage(&self, home: &Home) -> Option<UsageListener> {
@@ -1597,7 +1606,7 @@ fn serve<S: Connection>(
     let bound = home.bind()?;
     let mut daemon = restore(&home, &mut clock, scenario, mode, connect)?;
     let usage = daemon.service.listen_usage(&home);
-    daemon.service.introduce();
+    daemon.service.introduce(&home);
     let mut peers: Vec<Peer> = vec![];
     let mut accepted = 0;
     let mut events = Events::default();

@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use substate_client::remote::{
     CHECKPOINT, DAEMON_LOCK, KEY_VARIABLE, LOCAL, PREFIX_LEN, STARTUP_LOCK, configured, owner_only,
-    paired_repository, valid_prefix,
+    paired_repository, signed_in, valid_prefix,
 };
 use substate_protocol::RepositoryId;
 
@@ -85,7 +85,10 @@ impl Home {
             return Err(io::Error::other(tracking::IGNORING));
         }
         if let Some(first) = first {
-            return home.route(&first, &current, false);
+            return home.route(&first, &current);
+        }
+        if signed_in(home.path())? {
+            return home.routed(&current);
         }
         // Never reinterpret a partially configured or previously connected
         // service as an offline workspace.
@@ -129,39 +132,81 @@ impl Home {
         )?;
         let file = base.lock_file(DAEMON_LOCK)?;
         file.try_lock_shared()?;
-        if configured(base.path())? {
+        if configured(base.path())? || signed_in(base.path())? {
             return Err(io::Error::other("service configuration changed"));
         }
         Ok(file)
     }
 
-    pub fn for_repository(self, current: &RepositoryId) -> io::Result<Self> {
-        if let Some(first) = paired_repository(self.path())? {
-            return self.route(&first, current, true);
-        }
-        Ok(self)
-    }
-
-    // Leave the original credentials, checkpoint and running daemon in place.
-    // Keep socket paths short and check the full Git identity before reuse.
-    fn route(self, first: &RepositoryId, current: &RepositoryId, login: bool) -> io::Result<Self> {
+    // Before computers signed in as a whole, the first repository's access
+    // went here. Leave it, its checkpoint and running daemon in place.
+    fn route(self, first: &RepositoryId, current: &RepositoryId) -> io::Result<Self> {
         if first == current {
             return Ok(self);
         }
-        let prefix = prefix(current)?;
-        let path = self.0.join(format!("{ROUTE}{prefix}"));
-        if !login && !path.try_exists()? {
-            return Err(io::Error::other("run substate login in this Git worktree"));
-        }
-        let home = Self::open(path)?;
-        if let Some(bound) = paired_repository(home.path())?
-            && bound != *current
-        {
-            return Err(io::Error::other(
+        self.routed(current)
+    }
+
+    /// Where a repository's own access and daemon are. Keep socket paths short.
+    fn routes(&self, current: &RepositoryId) -> io::Result<PathBuf> {
+        Ok(self.0.join(format!("{ROUTE}{}", prefix(current)?)))
+    }
+
+    // Check the full Git identity before reuse.
+    fn routed(self, current: &RepositoryId) -> io::Result<Self> {
+        let path = self.routes(current)?;
+        match paired_repository(&path)? {
+            Some(bound) if bound == *current => Self::open(path),
+            Some(_) => Err(io::Error::other(
                 "another repository uses this directory, choose a separate SUBSTATE_HOME",
-            ));
+            )),
+            None => Err(io::Error::other(
+                "run substate start in this checkout first",
+            )),
         }
-        Ok(home)
+    }
+
+    /// Get this signed-in computer access to a repository its user tracks,
+    /// unless it has it. `name` is what to call one the workspace lacks.
+    pub fn gain_access(&self, current: RepositoryId, name: Option<String>) -> io::Result<()> {
+        let path = self.routes(&current)?;
+        if paired_repository(self.path())?.as_ref() == Some(&current)
+            || paired_repository(&path)?.is_some()
+        {
+            return Ok(());
+        }
+        let homes = self.homes()?;
+        substate_client::remote::connect(self.path(), &homes, current, name, || {
+            Ok(Self::open(path)?.0)
+        })
+    }
+
+    fn homes(&self) -> io::Result<Vec<PathBuf>> {
+        let homes = Self::installed(self.path())?;
+        Ok(homes.into_iter().map(|home| home.0).collect())
+    }
+
+    /// Whether this computer is signed in. If it isn't, drop what access the
+    /// service took away, so that each repository can get it anew.
+    pub fn stands(&self) -> io::Result<bool> {
+        let homes = self.homes()?;
+        if substate_client::remote::standing(self.path(), &homes).map_err(io::Error::other)? {
+            return Ok(true);
+        }
+        for home in homes {
+            Self(home, false).renounce()?;
+        }
+        Ok(false)
+    }
+
+    /// Drop this home's access if the service took it away. Says if it did.
+    pub fn renounce(&self) -> io::Result<bool> {
+        if !substate_client::remote::refused(self.path()) {
+            return Ok(false);
+        }
+        self.retire()?;
+        substate_client::remote::disconnect(self.path())?;
+        Ok(true)
     }
 
     /// Whether a pairing or a session already uses this repository.

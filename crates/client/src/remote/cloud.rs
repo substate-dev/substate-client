@@ -3,8 +3,8 @@
 //! Nothing renews on a timer: the request that finds the token half spent
 //! replaces it, so a container paused for a day needs no special case.
 use super::{
-    CHECKPOINT, CLOUD_LOCK, DAEMON_LOCK, Endpoint, HOSTED, Machine, PAIRED, Transport, configured,
-    paired, validate_token,
+    CHECKPOINT, CLOUD_LOCK, DAEMON_LOCK, Endpoint, HOSTED, Machine, Transport, configured, paired,
+    signed_in, validate_token,
 };
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
@@ -24,7 +24,6 @@ use ureq::{Error, Proxy, ProxyProtocol};
 pub const KEY_VARIABLE: &str = "SUBSTATE_KEY";
 pub(super) const DENIED: &str =
     "cloud key refused. It may be revoked or expired. Create a new one under Cloud agents in Setup";
-const SAVE: &str = "cannot save the cloud credential";
 /// Where Debian and Ubuntu keep every root, a proxy's own among them.
 const SYSTEM_ROOTS: &str = "/etc/ssl/certs/ca-certificates.crt";
 
@@ -180,27 +179,6 @@ fn guard(home: &Path) -> Result<File, &'static str> {
     Ok(file)
 }
 
-/// Replace the credential whole. The caller holds the lock.
-fn save(home: &Path, machine: &Machine) -> Result<(), &'static str> {
-    validate_token(&machine.token)?;
-    let tmp = home.join("cloud.tmp");
-    let _ = fs::remove_file(&tmp);
-    let written = OpenOptions::new()
-        .mode(0o600)
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .and_then(|mut file| {
-            serde_json::to_writer(&mut file, machine)?;
-            file.sync_all()?;
-            fs::rename(&tmp, home.join(PAIRED))
-        });
-    if written.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    written.map_err(|_| SAVE)
-}
-
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -227,7 +205,10 @@ fn join_by(
     let _guard = guard(home)?;
     let held = match paired(home)? {
         Some(Machine { cloud: None, .. }) => return Ok(Join::Paired),
-        None if configured(home).map_err(|_| "cannot read service configuration")? => {
+        None if configured(home)
+            .and_then(|yes| Ok(yes || signed_in(home)?))
+            .map_err(|_| "cannot read service configuration")? =>
+        {
             return Ok(Join::Paired);
         }
         held => held,
@@ -245,7 +226,7 @@ fn join_by(
             return Ok(Join::Held);
         }
         cloud.network = environment.network.clone();
-        save(home, &machine)?;
+        machine.save(home)?;
         return Ok(Join::Moved);
     }
     let run = match &environment.run {
@@ -274,7 +255,7 @@ fn join_by(
             network: environment.network.clone(),
         }),
     };
-    save(home, &machine)?;
+    machine.save(home)?;
     Ok(Join::Joined)
 }
 
@@ -338,7 +319,7 @@ impl Transport {
             Ok(grant) => {
                 run.renew_at = now().saturating_add(grant.expires_in / 2);
                 machine.token = grant.token;
-                save(home, &machine)?;
+                machine.save(home)?;
                 Ok(machine.token)
             }
             // A token that is only half spent outlasts a short outage.

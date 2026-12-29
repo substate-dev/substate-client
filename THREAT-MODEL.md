@@ -34,7 +34,8 @@ Tests, fixtures and the CI workflow don't ship in a release.
 
 ## Assets
 
-- A1 Machine token and cloud key: with one, an attacker reads and writes the store as that computer. A cloud key set
+- A1 Machine token and cloud key: with one, an attacker reads and writes the store as that computer. With a
+  computer's own key, they do so in every repository of its account and organisation, until the computer is revoked. A cloud key set
   as `SUBSTATE_KEY` is readable by every program in its container.
 - A2 The user's account on the computer: running code there gives everything the agent can reach.
 - A3 Source code and prompts: they stay on the computer. The service gets the computer's hostname, paths, line
@@ -123,6 +124,8 @@ permission. That is guidance to a model. No code can enforce it.
     Enforced: `crates/client/src/remote.rs` `connect_through`, `crates/client/src/remote/cloud.rs` `Network`.
   - I13 The credential is a regular file that only its owner can read, or it is refused.
     Enforced: `crates/client/src/remote.rs` `private_file`, `owner_only`.
+    So is the computer's own key, which opens no store: it gets a credential for one repository at a time.
+    Enforced: `crates/client/src/remote/computer.rs` `read`, `connect`.
   - I14 Login shows the code to approve, never the secret it polls with.
     Enforced: `crates/client/src/remote/login.rs` `approve`.
   - I15 An ordinary reply over 1 MiB is refused. Enforced: `crates/client/src/remote.rs` `decode`.

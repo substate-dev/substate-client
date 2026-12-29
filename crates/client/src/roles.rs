@@ -1,13 +1,14 @@
 //! A role is a key in the store: `substate set substate/roles/NAME` defines
 //! it and `substate watch --role` waits for its work. Instructions stay with
 //! the agent.
-use crate::{Home, live::Line, registration};
+use crate::{Home, live::Line, readable, registration, tended};
+use rustix::process::{Pid, getppid};
 use serde_json::Value;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::OnceLock;
 use substate_client::prompts;
-use substate_client::remote::{EventStream, Remote};
+use substate_client::remote::{DOWN, EventStream, Remote};
 use substate_protocol::{
     SessionId,
     roles::{Action, Evidence, Reply},
@@ -62,24 +63,22 @@ fn unknown(name: &str) -> String {
 /// does next.
 pub(super) fn release(name: &str, session: &str, line: Option<Line>) -> io::Result<()> {
     let (remote, id) = connect(name, &Action::Release, session)?;
-    request(&remote, &id, name, Action::Release)?;
+    ask(&remote, &id, name, Action::Release)
+        .map_err(|error| refused(error, name, &Action::Release))?;
     registration::say(&Home::private()?, session, &id, line)?;
     writeln!(io::stdout(), "released {name}")
 }
 
-fn request(remote: &Remote, id: &SessionId, name: &str, action: Action) -> io::Result<Reply> {
-    let refused = action.clone();
+fn ask(remote: &Remote, id: &SessionId, name: &str, action: Action) -> Result<Reply, &'static str> {
+    let name = name.into();
     remote
-        .routing(
-            id,
-            Operation::Role {
-                name: name.into(),
-                action,
-            },
-        )
-        .map_err(|error| io::Error::other(why(error, name, &refused)))?
+        .routing(id, Operation::Role { name, action })?
         .role
-        .ok_or_else(|| io::Error::other("missing role reply"))
+        .ok_or("missing role reply")
+}
+
+fn refused(error: &str, name: &str, action: &Action) -> io::Error {
+    io::Error::other(why(error, name, action))
 }
 
 /// The service refuses a role's request without a reason: say what it can be.
@@ -128,39 +127,66 @@ fn after<'a>(words: &[&'a str], told: Option<&'a str>) -> Vec<&'a str> {
 
 /// Print this session's work for the role and exit, waiting until it has
 /// some it was not `told` of. The server wakes it when the role's key changes. Nothing asks on a clock.
+/// It outlives a lost connection, as when the computer sleeps: the service
+/// keeps an offline session's place.
 pub(super) fn watch(
     name: &str,
     told: Option<&str>,
     session: &str,
     line: Option<Line>,
 ) -> io::Result<()> {
+    let caller = getppid();
     let (remote, id) = connect(name, &Action::Watch, session)?;
     registration::say(&Home::private()?, session, &id, line)?;
+    let mut drops = 0;
+    let e = loop {
+        if let Some(work) = listen(&remote, &id, name, told, caller, &mut drops)? {
+            break work;
+        }
+        std::thread::sleep(EventStream::delay(drops));
+        tended(caller)?;
+        drops += 1;
+    };
+    TOLD.get_or_init(|| named(&e));
+    writeln!(
+        io::stdout(),
+        "{}",
+        serde_json::json!({"role":name,"key":e.key,"value":e.value,"commit":e.commit})
+    )
+}
+
+/// Wait on one connection for work. None means the connection dropped.
+fn listen(
+    remote: &Remote,
+    id: &SessionId,
+    name: &str,
+    told: Option<&str>,
+    caller: Option<Pid>,
+    drops: &mut u32,
+) -> io::Result<Option<Evidence>> {
     // Listen before asking, so work that appears in between still wakes it.
     let (mut reader, writer) = UnixStream::pair()?;
     let _stream = remote.subscribe(vec![id.clone()], writer, |_| ())?;
     loop {
-        let work = request(&remote, &id, name, Action::Watch)?.assignment;
-        if let Some(e) = work.map(|work| work.evidence)
-            && told != Some(named(&e).as_str())
+        let work = match ask(remote, id, name, Action::Watch) {
+            Err(DOWN) => return Ok(None),
+            reply => reply.map_err(|error| refused(error, name, &Action::Watch))?,
+        };
+        if let Some(work) = work.assignment
+            && told != Some(named(&work.evidence).as_str())
         {
-            TOLD.get_or_init(|| named(&e));
-            return writeln!(
-                io::stdout(),
-                "{}",
-                serde_json::json!({"role":name,"key":e.key,"value":e.value,"commit":e.commit})
-            );
+            return Ok(Some(work.evidence));
         }
+        readable(&reader, caller)?;
         let mut byte = [0];
         match reader.read(&mut byte)? {
-            0 => return Err(io::Error::other(LOST)),
+            0 => return Ok(None),
             _ if byte[0] == EventStream::RESCAN => return Err(io::Error::other(STALE)),
-            _ => {}
+            _ => *drops = 0,
         }
     }
 }
 
-const LOST: &str = "lost the connection to Substate; run substate watch --role again";
 const STALE: &str = "this session has ended; run substate start, then substate watch --role again";
 
 #[cfg(test)]

@@ -168,7 +168,7 @@ main() {
     if [ "$skills" = yes ]; then "$dest" skills install; fi
     if [ "$login" = yes ]; then "$dest" login
     elif [ "$skills" = no ]; then offer_start "$dest"
-    else echo 'In a Git worktree, run substate login to connect your account.'; fi
+    else echo 'Run substate login to connect your account.'; fi
 }
 
 main "$@"

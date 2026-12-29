@@ -99,7 +99,7 @@ impl Events {
             }
             self.socket = None;
             self.stream = None;
-            self.retry = Some(now + Duration::from_secs(1 << self.failures.min(5)));
+            self.retry = Some(now + EventStream::delay(self.failures));
             self.failures = self.failures.saturating_add(1);
         } else if changed && self.failures != 0 {
             self.failures = 0;
