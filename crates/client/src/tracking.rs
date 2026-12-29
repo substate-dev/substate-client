@@ -2,6 +2,7 @@
 //! the answer stays in the Substate home, shared by every worktree of the
 //! repository, until the user changes it.
 use crate::runtime::Home;
+use crate::{identity, paint};
 use std::fs;
 use std::io::{self, BufRead, ErrorKind, IsTerminal, Write};
 use std::path::PathBuf;
@@ -75,8 +76,8 @@ pub fn track() -> io::Result<()> {
     let (home, repository) = current()?;
     record(&home, &repository, TRACKED)?;
     writeln!(
-        io::stdout(),
-        "Tracking this repository. Run substate start to begin."
+        paint::Lines::new(io::stdout().lock(), paint::wanted()),
+        "Tracking this repository.\n  substate start   begin a session in this checkout"
     )?;
     offer(&home)
 }
@@ -91,12 +92,18 @@ fn offer(home: &Home) -> io::Result<()> {
         return Ok(());
     }
     let files: Vec<_> = files.iter().map(|f| f.display().to_string()).collect();
+    let files = files.join(" and ");
+    let ask = if io::stdin().is_terminal() && identity::agent().is_none() {
+        format!("To have them use it in all your repositories, add this line to {files}:")
+    } else {
+        format!(
+            "Ask the user whether to add this line to {files}, which covers all their \
+             repositories. Add it only if they say yes:"
+        )
+    };
     writeln!(
         io::stdout(),
-        "\nAgents often skip Substate unless their instructions mention it. Ask the user, as a \
-question of its own, whether to add this line to {}, which covers all their repositories. Add \
-it only if they say yes:\n\n{}",
-        files.join(" and "),
+        "\nAgents often skip Substate unless their instructions mention it. {ask}\n\n{}",
         crate::skills::LINE
     )?;
     // Only once it was said.
@@ -130,15 +137,22 @@ pub fn ignore() -> io::Result<()> {
     )
 }
 
-/// Before a login, which shares what it signs in: a person at a terminal
-/// answers here, and an agent is told to ask.
-pub fn ask() -> io::Result<()> {
-    let (home, repository) = current()?;
+/// Before a session starts or a login, which shares what it signs in: a
+/// person at a terminal answers here, and an agent is told to ask, at a
+/// terminal of its own too. `command` is what they ran.
+pub fn ask(command: &str) -> io::Result<()> {
+    // Outside a Git repository, start reports its own error.
+    let Ok((home, repository)) = current() else {
+        return Ok(());
+    };
     let mut input = io::stdin().lock();
-    if decision(&home, &repository)? != Decision::Undecided || !input.is_terminal() {
+    if decision(&home, &repository)? != Decision::Undecided
+        || !input.is_terminal()
+        || identity::agent().is_some()
+    {
         return check();
     }
-    write!(io::stdout(), concat!(question!(), " [y/n] "))?;
+    write!(io::stdout(), "{} [y/n] ", paint::question(question!()))?;
     io::stdout().flush()?;
     let mut answer = String::new();
     input.read_line(&mut answer)?;
@@ -147,12 +161,12 @@ pub fn ask() -> io::Result<()> {
         "n" | "no" => {
             record(&home, &repository, IGNORED)?;
             Err(io::Error::other(
-                "Ignoring this repository, so not signed in. Run substate track to change that.",
+                "Ignoring this repository. Run substate track to change that.",
             ))
         }
-        _ => Err(io::Error::other(
-            "Not signed in. Run substate login again and answer y or n.",
-        )),
+        _ => Err(io::Error::other(format!(
+            "Nothing was shared or started. Run substate {command} again and answer y or n."
+        ))),
     }
 }
 

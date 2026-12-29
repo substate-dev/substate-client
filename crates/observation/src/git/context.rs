@@ -138,6 +138,11 @@ pub(crate) fn default_base(dir: &Path, commit: &str) -> Option<String> {
     Some(utf8(&base).ok()?.trim_end().to_owned())
 }
 
+/// Whether there is anywhere to push. Unknown counts as yes.
+pub fn has_remote(dir: &Path) -> bool {
+    output(dir, &["remote"]).map_or(true, |names| !names.is_empty())
+}
+
 fn selected_remote(dir: &Path) -> io::Result<Option<String>> {
     let names = output(dir, &["remote"])?;
     let mut names = utf8(&names)?.lines();

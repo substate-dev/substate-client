@@ -12,16 +12,13 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
+use substate_client::remote::{UPDATE_LOCK, UPDATE_LOOKED};
 
 /// What the client runs itself with to update, and what the version before
 /// runs the new one with, so neither may change.
 pub(crate) const AUTO: &str = "--auto-update";
 pub(crate) const SETTLE: &str = "--after-update";
 
-/// Held by the one update that runs.
-const LOCK: &str = "update.lock";
-/// When a start last looked for a release, as the file's time.
-const LOOKED: &str = "update.looked";
 /// Three times a day, the user's choice of 26 Dec 2026.
 const EVERY: Duration = Duration::from_secs(8 * 60 * 60);
 
@@ -74,7 +71,7 @@ pub(crate) fn started() {
             return Ok(());
         }
         let home = Home::base()?;
-        if home.off(UPDATES)? || !due(&home.path().join(LOOKED))? {
+        if home.off(UPDATES)? || !due(&home.path().join(UPDATE_LOOKED))? {
             return Ok(());
         }
         launch(&home, None).map(|_| ())
@@ -106,7 +103,7 @@ pub(crate) fn auto(target: Option<&str>) -> io::Result<()> {
         return Ok(());
     }
     let path = installation()?;
-    let lock = home.lock_file(LOCK)?;
+    let lock = home.lock_file(UPDATE_LOCK)?;
     if lock.try_lock().is_err() {
         return Ok(());
     }

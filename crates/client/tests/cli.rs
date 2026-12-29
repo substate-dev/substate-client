@@ -1995,7 +1995,7 @@ fn second(run: &Run) -> (Repo, PathBuf) {
 fn a_linked_worktree_belongs_to_its_repositorys_pairing() {
     let (run, first) = paired();
     let said = fails_in(&first.linked, &mut run.plain(LOCAL));
-    assert!(said.contains("fresh private"), "{said}");
+    assert!(said.contains("already signed in"), "{said}");
 }
 
 #[test]
@@ -2012,7 +2012,7 @@ fn a_second_repository_gets_a_private_home_and_leaves_the_first() {
     let before = fs::read(&pairing).unwrap();
     let (repo, home) = second(&run);
     grant(&home, &repo);
-    assert!(fails_in(&repo.linked, &mut run.plain(LOCAL)).contains("fresh private"));
+    assert!(fails_in(&repo.linked, &mut run.plain(LOCAL)).contains("already signed in"));
     assert_eq!(mode(&home), 0o700);
     assert!(fs::read(pairing).unwrap() == before);
 }

@@ -204,6 +204,31 @@ impl Home {
         }
     }
 
+    /// Take this home for a login: its local sessions end, as signing in
+    /// replaces them. The lock keeps others out, and whether any ended.
+    pub fn take(&self) -> io::Result<(File, bool)> {
+        let mut ended = false;
+        for home in Self::installed(&self.0)? {
+            if home.is_local() {
+                let home = home.embedded();
+                ended |= home.connect()?.is_some();
+                home.retire()?;
+            }
+        }
+        let lock = self.lock_file(DAEMON_LOCK)?;
+        // A local daemon lets go of this one just after its own.
+        let deadline = Instant::now() + GOING;
+        while lock.try_lock().is_err() {
+            if !ended || Instant::now() >= deadline {
+                return Err(io::Error::other(
+                    "another login is running, or a daemon uses this home. Finish that login, or run substate daemon stop",
+                ));
+            }
+            std::thread::sleep(LOOK);
+        }
+        Ok((lock, ended))
+    }
+
     /// The home this one is in: a repository's own directory is inside the
     /// one that all of them share.
     pub fn shared(self) -> io::Result<Self> {

@@ -765,6 +765,36 @@ impl Store {
             .collect()
     }
 
+    /// Take a status a session gave another store that this one now stands
+    /// for, unless it has that key. Its author needn't be there any more.
+    /// What a rule, an integration or Substate itself said there comes from
+    /// where they are, and a landing there is no news here. Returns whether
+    /// it was taken.
+    pub fn carry(&mut self, record: Record, ctx: &Context<'_>) -> Result<bool, &'static str> {
+        let here = self.entries.contains_key(&record.key)
+            || self.rules.contains_key(&record.key)
+            || self.owned(&record.key);
+        let written = record.source.kind == Writer::Session
+            && !substate_protocol::keys::built_in(&record.key);
+        let Some(value) = record.value.filter(|_| written && !here) else {
+            return Ok(false);
+        };
+        let op = Operation::Set {
+            key: record.key,
+            value,
+            commit: record.commit,
+            detail: record.detail,
+            link: record.link,
+            if_version: None,
+            expires_in: record.expires_at.map(|at| at.saturating_sub(ctx.now)),
+        };
+        if crate::github::reported_landing(&op).is_some() {
+            return Ok(false);
+        }
+        self.set(record.source, op, ctx)?;
+        Ok(true)
+    }
+
     fn set(
         &mut self,
         source: Source,

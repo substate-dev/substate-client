@@ -332,18 +332,28 @@ fn login(words: &[&str]) -> io::Result<()> {
     let (root, repository) = git_setup::checkout()?;
     let home = Home::base()?;
     home.outside(&root)?;
-    tracking::ask()?;
+    tracking::ask("login")?;
     let home = home.for_repository(&repository)?;
-    let lock = home.lock_file(substate_client::remote::DAEMON_LOCK)?;
-    lock.try_lock()
-        .map_err(|_| io::Error::other("another login or daemon is using this home. Run substate daemon stop in each active local repository before login"))?;
-    let mut out = io::stdout().lock();
-    substate_client::remote::pair(home.path(), repository, &root, local, &mut out)
-        .map_err(io::Error::other)?;
+    if substate_client::remote::paired_repository(home.path())?.is_some() {
+        return Err(io::Error::other(
+            "already signed in for this repository. Run substate start",
+        ));
+    }
+    let mut out = paint::Lines::new(io::stdout().lock(), paint::wanted());
+    let mut held = None;
+    let ready = || home.take().map(|taken| held = Some(taken));
+    substate_client::remote::pair(home.path(), repository, &root, local, ready, &mut out)?;
     writeln!(
         out,
-        "Signed in. To report tracked paths, ranges and Git metadata, run substate start."
-    )
+        "Signed in.\n  substate start   share this checkout's branch, file names and changed line ranges, never code"
+    )?;
+    if held.is_some_and(|(_, ended)| ended) {
+        writeln!(
+            out,
+            "The sessions you had on this computer ended. Start each again in its own worktree."
+        )?;
+    }
+    Ok(())
 }
 
 fn watch_command(args: &[&str]) -> io::Result<()> {
@@ -441,7 +451,7 @@ fn request_for(dir: &Path, action: Action, json: bool, labelled: bool) -> io::Re
     let id = identity::session_in(dir)?;
     let fixture = fixture_mode()?;
     if action.starts() && !fixture {
-        tracking::check()?;
+        tracking::ask("start")?;
     }
     if fixture {
         Scenario::login().actor(&id).map_err(io::Error::other)?;
@@ -693,24 +703,28 @@ fn send_request(args: &[&str], request: Request, out: impl Write) -> io::Result<
 
 fn started(home: &Home) -> io::Result<()> {
     let mut out = paint::Lines::new(io::stdout().lock(), paint::wanted());
-    let mode = if home.is_embedded() {
-        "Local only. Stopping the daemon clears local sessions."
+    let (mode, login) = if home.is_embedded() {
+        (
+            "Its session stays on this computer.",
+            "  substate login   see your sessions on a dashboard\n",
+        )
     } else {
-        "Reporting its title, tracked paths, ranges and Git metadata to your configured workspace."
+        (
+            "Your dashboard shows its title, branch, file names and changed line ranges, never code.",
+            "",
+        )
     };
-    writeln!(out, "Watching this checkout. {mode}")?;
     writeln!(
         out,
-        "Run substate start in another linked worktree to detect overlapping edits."
-    )?;
-    writeln!(
-        out,
-        "Run substate watch to listen, or substate end to finish."
+        "Watching this checkout. {mode}\n\n  \
+         substate start   in another worktree, to catch overlapping edits\n  \
+         substate watch   hear about them\n{login}  \
+         substate end     when you finish"
     )?;
     if let Ok((root, _)) = git_setup::checkout()
         && let Some(suggestion) = discovery::suggestion(&root)
     {
-        writeln!(out, "{suggestion}")?;
+        writeln!(out, "\n{suggestion}")?;
     }
     Ok(())
 }

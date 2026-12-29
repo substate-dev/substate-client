@@ -171,7 +171,14 @@ pub fn line(text: &str) -> String {
     }
     // Something to type, alone on its line.
     if indent.len() == 2 && body.starts_with("substate ") {
-        return format!("{indent}{}", styled(Style::Code, body));
+        // And what it does, in a column beside it.
+        let end = body.find("  ").unwrap_or(body.len());
+        let (command, about) = body.split_at(end);
+        return format!("{indent}{}{about}", styled(Style::Code, command));
+    }
+    // The code to sign in with.
+    if indent.len() == 2 && signs_in(body) {
+        return format!("{indent}{}", styled(Style::Strong, body));
     }
     // A detail under a line, as `  link=…`.
     if !indent.is_empty()
@@ -208,8 +215,35 @@ const OUTCOMES: [(&str, Style); 21] = [
     ("Possible", Style::Warn),
 ];
 
-/// What a login that worked says first: an outcome of two words.
-const SIGNED_IN: &str = "Signed in.";
+/// What a step of setting up says first once it worked.
+const DONE: [&str; 3] = [
+    "Signed in.",
+    "Tracking this repository.",
+    "Watching this checkout.",
+];
+
+/// Whether this is a login's code, as XY24-ABCD.
+fn signs_in(text: &str) -> bool {
+    let part = |s: &str| {
+        s.len() == 4
+            && s.bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    };
+    text.split_once('-')
+        .is_some_and(|(a, b)| part(a) && part(b))
+}
+
+/// A question put to a person: what is asked, then quietly what a yes means.
+pub fn question(text: &str) -> String {
+    match text.split_once("? ") {
+        Some((asked, about)) if wanted() => format!(
+            "{} {}",
+            styled(Style::Strong, &format!("{asked}?")),
+            styled(Style::Quiet, about)
+        ),
+        _ => text.to_owned(),
+    }
+}
 
 /// What ends a word that isn't the word's.
 const TRAILING: [char; 5] = [',', ':', '.', ')', ';'];
@@ -231,10 +265,10 @@ fn spans(text: &str, outcomes: bool) -> String {
         let at_word = out.is_empty() || out.ends_with(|c: char| c.is_whitespace() || c == '(');
         if at_word
             && outcomes
-            && let Some(after) = rest.strip_prefix(SIGNED_IN)
+            && let Some(done) = DONE.iter().find(|done| rest.starts_with(**done))
         {
-            out.push_str(&styled(Style::Good, SIGNED_IN));
-            rest = after;
+            out.push_str(&styled(Style::Good, done));
+            rest = &rest[done.len()..];
             continue;
         }
         let token = rest.split(char::is_whitespace).next().unwrap_or_default();
@@ -345,6 +379,17 @@ mod tests {
             format!("  {}", styled(Style::Quiet, "link=https://x"))
         );
         assert_eq!(line(r#"{"key":"red"}"#), r#"{"key":"red"}"#);
+        assert_eq!(
+            line("  substate watch   hear about them"),
+            format!(
+                "  {}   hear about them",
+                styled(Style::Code, "substate watch")
+            )
+        );
+        assert_eq!(
+            line("  XY24-ABCD"),
+            format!("  {}", styled(Style::Strong, "XY24-ABCD"))
+        );
         // Part of a word is not the word.
         assert_eq!(line("redirected and unready"), "redirected and unready");
     }

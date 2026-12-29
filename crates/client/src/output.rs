@@ -156,6 +156,29 @@ fn listing<T>(
     (output, shown)
 }
 
+/// ISO 8601 in UTC, from seconds since the epoch.
+#[must_use]
+pub fn timestamp(seconds: u64) -> String {
+    let days = i64::try_from(seconds / 86_400).unwrap_or_default();
+    let time = seconds % 86_400;
+    // Howard Hinnant's days-to-civil.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        time / 3600,
+        time % 3600 / 60,
+        time % 60
+    )
+}
+
 fn short_commit(id: &str) -> String {
     id.chars().take(7).collect()
 }
@@ -177,7 +200,7 @@ fn key_record(r: &keys::Record, actor: &SessionId) -> String {
         field(&r.key, 80),
         r.status,
         r.version,
-        r.source.at
+        timestamp(r.source.at)
     )
 }
 
@@ -200,7 +223,7 @@ pub fn state(keys: &[keys::Record], actor: &SessionId, read: bool) -> String {
             lines.push(format!("  commit={commit}"));
         }
         if let Some(at) = r.expires_at {
-            lines.push(format!("  expires-at={at}"));
+            lines.push(format!("  expires-at={}", timestamp(at)));
         }
         if let Some(detail) = &r.detail {
             lines.push(format!("  detail={detail}"));
@@ -395,10 +418,10 @@ pub fn news(wake: &str, printed: &mut Vec<String>) -> bool {
 
 pub fn render(signal: &Signal) -> String {
     let path = location(&signal.path, signal.lines.map(Lines::changed));
-    instruction(signal, &path, &|_, _| None)
+    instruction(signal, &path, true, &|_, _| None)
 }
 
-fn instruction(signal: &Signal, path: &str, lookup: &Lookup<'_>) -> String {
+fn instruction(signal: &Signal, path: &str, remote: bool, lookup: &Lookup<'_>) -> String {
     let raw = &signal.path;
     match signal.advice {
         Advice::Continue => format!("You reported {path} first. Continue there."),
@@ -406,6 +429,17 @@ fn instruction(signal: &Signal, path: &str, lookup: &Lookup<'_>) -> String {
             "{} changed since you built on it and is ahead of you in line on {path}. Rebase onto its branch as it is now before you push, and land after it.",
             other(signal)
         ),
+        // Where nothing can be pushed, every branch counts as pushed.
+        Advice::Yield if signal.pushed && !remote => {
+            let on = match &signal.build_on {
+                Some(BuildOn::Other(on)) => field(on, 64),
+                _ => "it".to_owned(),
+            };
+            format!(
+                "{} is ahead of you in line on {path}: it changed this first. Carry on, and merge yours after {on}: once {on} has committed, rebase onto that branch and test.",
+                other(signal)
+            )
+        }
         Advice::Yield if signal.pushed => pushed(signal, path),
         Advice::Yield => format!(
             "{} is ahead of you in line on {path}. {}",
@@ -591,7 +625,7 @@ fn met(signals: &[(usize, Signal)]) -> String {
     format!("{}. {rest} {todo}", field(&who, room))
 }
 
-fn grouped(signals: &[(usize, Signal)], lookup: &Lookup<'_>) -> String {
+fn grouped(signals: &[(usize, Signal)], remote: bool, lookup: &Lookup<'_>) -> String {
     let first = &signals[0].1;
     match first.advice {
         Advice::Note if first.early => met(signals),
@@ -607,7 +641,7 @@ fn grouped(signals: &[(usize, Signal)], lookup: &Lookup<'_>) -> String {
             "You reported {} first. Continue there.",
             places(signals, |_| None)
         ),
-        _ => instruction(first, &places(signals, |_| None), lookup),
+        _ => instruction(first, &places(signals, |_| None), remote, lookup),
     }
 }
 
@@ -644,11 +678,11 @@ impl Item {
                 || s.iter().all(|(_, signal)| signal.repeat))
     }
 
-    fn line(&self, keys: &[keys::Notice], lookup: &Lookup<'_>) -> String {
+    fn line(&self, keys: &[keys::Notice], remote: bool, lookup: &Lookup<'_>) -> String {
         match self {
             Self::Key(i) => key_notice(&keys[*i], lookup),
             Self::Notice(_, n) => notice(n, lookup),
-            Self::Signals(s) => grouped(s, lookup),
+            Self::Signals(s) => grouped(s, remote, lookup),
         }
     }
 }
@@ -667,15 +701,16 @@ fn replaces_resume(n: &Notice, signal: &Signal) -> bool {
 /// Return the text and only the facts actually shown, retaining the service
 /// cursor. Acknowledgment and behavior tracking still wait for successful I/O.
 pub fn wake(batch: Batch, replay: bool) -> Option<(String, Batch)> {
-    wake_with(batch, replay, false, &|_, _| None)
+    wake_with(batch, replay, false, true, &|_, _| None)
 }
 
 /// `read` is an explicit read, as `watch --now`, which also shows advice
-/// held for the next wake.
+/// held for the next wake. Without a `remote` there is nowhere to push.
 pub fn wake_with(
     batch: Batch,
     replay: bool,
     read: bool,
+    remote: bool,
     lookup: &Lookup<'_>,
 ) -> Option<(String, Batch)> {
     let Batch { keys, position, .. } = batch;
@@ -715,10 +750,10 @@ pub fn wake_with(
     }
     let (items, unsaid): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|i| !i.unsaid());
     let (text, shown) = listing(&items, replay, "Use substate keys for details.", |item| {
-        let line = item.line(&keys, lookup);
+        let line = item.line(&keys, remote, lookup);
         // Never deliver a partial instruction if a substitution grows too long.
         if line.chars().count() > MAX_CHARS {
-            item.line(&keys, &|_, _| None)
+            item.line(&keys, remote, &|_, _| None)
         } else {
             line
         }

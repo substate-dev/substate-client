@@ -80,7 +80,7 @@ pub(super) fn connect(session: &str, what: &str) -> io::Result<(Remote, SessionI
     let home = Home::private()?;
     if home.is_embedded() {
         return Err(io::Error::other(format!(
-            "{what} require a configured personal workspace"
+            "{what} need an account. Run substate login in this Git worktree first"
         )));
     }
     let id = registration(&home, session)?;

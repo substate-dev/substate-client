@@ -70,7 +70,7 @@ fn a_release_that_needs_a_person_changes_nothing() {
 #[test]
 fn a_start_looks_at_most_three_times_a_day() {
     let dir = tempfile::tempdir().unwrap();
-    let looked = dir.path().join(LOOKED);
+    let looked = dir.path().join(UPDATE_LOOKED);
     let ago = |hours: u64| {
         let at = SystemTime::now() - Duration::from_secs(hours * 60 * 60);
         File::options()

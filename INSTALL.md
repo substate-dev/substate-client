@@ -10,8 +10,9 @@ curl -fsSL https://substate.dev/install | sh
 and signature. On Linux the signature needs OpenSSL 3, and the installer
 warns if that is missing. Add `~/.local/bin` to your `PATH` if needed.
 
-In a terminal, it offers to start a session and discover your workflows.
-Press Enter to install only. Then
+In a terminal, it asks whether to track the repository you are in. A yes also
+starts a session there, on this computer only. Press Enter to install only, and
+later run `substate track`, then `substate start`. Then
 [sign in from your worktree](https://substate.dev/docs/onboarding#sign-in-from-a-worktree)
 if you want other computers or the dashboard.
 

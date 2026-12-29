@@ -62,6 +62,10 @@ pub const TRACKING: &str = "repositories";
 pub const TITLES: &str = "titles";
 /// Says that the client doesn't update itself.
 pub const UPDATES: &str = "updates";
+/// Held by the one update that runs.
+pub const UPDATE_LOCK: &str = "update.lock";
+/// When a start last looked for a release, as the file's time.
+pub const UPDATE_LOOKED: &str = "update.looked";
 /// Says that the user was offered the line for their agents' instructions.
 pub const OFFERED: &str = "offered";
 pub const PREFIX_LEN: usize = 12;
@@ -94,7 +98,7 @@ pub fn require_machine(home: &Path) -> std::io::Result<()> {
     if !home.join(PAIRED).try_exists()? && !home.join(OPERATOR_TOKEN).try_exists()? {
         return Err(std::io::Error::other(
             "this needs an account: run substate login in this Git worktree. Without one, \
-             use substate start and substate watch with no --session",
+             substate start and substate watch still work on this computer",
         ));
     }
     Ok(())

@@ -39,9 +39,19 @@ authenticate() {
         -sigfile "$tmp/SHA256SUMS.sig" >/dev/null 2>&1 || fail 'Release signature mismatch.'
 }
 
+# Colour only at a terminal that wants it, as the client does.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+    bold=$(printf '\033[1m') dim=$(printf '\033[2m') cyan=$(printf '\033[36m')
+    green=$(printf '\033[32m') plain=$(printf '\033[0m')
+else
+    bold='' dim='' cyan='' green='' plain=''
+fi
+command_line() { printf '  %s%s%s\n' "$cyan" "$1" "$plain"; }
+
+# The question is the client's own (tracking.rs), which //substate:start_check compares.
 confirm_start() {
-    echo 'Sessions run locally unless you sign in with substate login.'
-    printf 'Start watching this checkout and discover workflows? [y/N] '
+    printf '\n%sTrack this repository with Substate?%s ' "$bold" "$plain"
+    printf "%sAny team you're in sees its sessions, branches and file names.%s [y/N] " "$dim" "$plain"
     if ! read -r answer; then printf '\n'; return 1; fi
     case "$answer" in [Yy]|[Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac
 }
@@ -49,21 +59,20 @@ confirm_start() {
 offer_start() {
     if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
         if ! command -v git >/dev/null 2>&1; then
-            echo 'Install Git first. No Substate session was started.'
+            printf '\nInstall Git, then in your repository run\n'
         else
-            echo 'No Git checkout found here. No Substate session was started.'
+            printf '\nNext, in your Git repository run\n'
         fi
-        echo 'To continue, replace the example path with your Git checkout.'
-        echo '  cd /path/to/your/repo'
     # In curl | sh, stdin carries the script. Read the answer from the terminal.
     elif [ -t 1 ] && [ -z "${CI:-}" ] && confirm_start 2>/dev/null </dev/tty; then
-        "$1" start </dev/null
-        "$1" discover </dev/null
+        "$1" track </dev/tty
+        "$1" start </dev/tty
         return
     else
-        echo 'To start later, run'
+        printf '\nTo start later, run in this repository\n'
     fi
-    echo '  substate start && substate discover'
+    command_line 'substate track'
+    command_line 'substate start'
 }
 
 main() {
@@ -145,15 +154,15 @@ main() {
     else
         ln "$file" "$dest"
     fi
-    printf 'Substate %s is installed at %s\n' "$version" "$dest"
+    printf '%sSubstate %s is installed%s at %s\n' "$green" "$version" "$plain" "$dest"
     case ":${PATH:-}:" in
         *:"$dir":*) ;;
         *)
             if [ "$dir" = "${HOME:-}/.local/bin" ]; then
-                echo 'For future commands, add Substate to your PATH with'
-                echo '  export PATH="$HOME/.local/bin:$PATH"'
+                printf '\nYour shell does not find it yet. Add this to its profile\n'
+                command_line 'export PATH="$HOME/.local/bin:$PATH"'
             else
-                printf 'Add %s to PATH before running substate.\n' "$dir"
+                printf '\nAdd %s to your PATH.\n' "$dir"
             fi ;;
     esac
     if [ "$skills" = yes ]; then "$dest" skills install; fi

@@ -298,7 +298,7 @@ fn a_long_value_stays_short_in_a_listing() {
 
 #[test]
 fn a_reported_status_is_listed_without_githubs_advice() {
-    let want = "deploy/site  red  version=1  source=webhook/ci  at=100\n";
+    let want = "deploy/site  red  version=1  source=webhook/ci  at=1970-01-01T00:01:40Z\n";
     assert_eq!(listed(None), want);
 }
 
@@ -540,7 +540,7 @@ fn a_repositorys_hint_follows_the_facts() {
         assert_eq!(event.id, "ci-failed");
         hints::expand("Inspect {{branch}} at {{commit}}.", values).ok()
     };
-    let (text, shown) = wake_with(health("main", "red"), true, false, &hint).unwrap();
+    let (text, shown) = wake_with(health("main", "red"), true, false, true, &hint).unwrap();
     assert!(text.starts_with("Replaying an unconfirmed wake.\nChecks failed for abcdef1 on main."));
     assert!(text.contains("Repository hint: Inspect main at abcdef123456."));
     assert_eq!(shown.position, 5);
@@ -549,7 +549,7 @@ fn a_repositorys_hint_follows_the_facts() {
 #[test]
 fn a_hint_that_is_too_long_is_left_out_whole() {
     let long = |_: hints::Event, _: &[(&str, &str)]| Some("x".repeat(400));
-    let (hinted, _) = wake_with(health("main", "red"), false, false, &long).unwrap();
+    let (hinted, _) = wake_with(health("main", "red"), false, false, true, &long).unwrap();
     assert_eq!(hinted, text(health("main", "red")));
 }
 
@@ -666,6 +666,30 @@ fn a_yield_to_a_pushed_branch_says_to_build_on_it() {
 }
 
 #[test]
+fn where_nothing_can_be_pushed_no_branch_is_said_to_be() {
+    for (build_on, after) in [
+        (None, "merge yours after it: once it"),
+        (
+            Some(BuildOn::Other("carol/series".into())),
+            "merge yours after carol/series: once carol/series",
+        ),
+    ] {
+        let signal = Signal {
+            pushed: true,
+            build_on,
+            ..bob()
+        };
+        let batch = told(11, vec![], &[signal]);
+        let (text, _) = wake_with(batch, false, false, false, &|_, _| None).unwrap();
+        assert!(
+            text.contains("bob/pinned is ahead of you in line"),
+            "{text}"
+        );
+        assert!(text.contains(after) && !text.contains("push"), "{text}");
+    }
+}
+
+#[test]
 fn of_several_pushed_branches_a_yield_says_which_to_build_on() {
     for (build_on, says) in [
         (
@@ -720,7 +744,7 @@ fn a_session_already_waiting_is_not_woken_to_wait_on() {
 #[test]
 fn a_session_already_waiting_reads_who_else_is_ahead() {
     let batch = told(11, vec![], &waiting());
-    let (read, _) = wake_with(batch, false, true, &|_, _| None).unwrap();
+    let (read, _) = wake_with(batch, false, true, true, &|_, _| None).unwrap();
     assert!(read.contains("carol/series is ahead"));
 }
 

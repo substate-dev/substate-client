@@ -300,6 +300,12 @@ struct Daemon<'a, S> {
     added: bool,
 }
 
+/// Whether the session's checkout has anywhere to push.
+fn can_push(session: &Session) -> bool {
+    let binding = session.binding.as_ref();
+    binding.is_none_or(|b| substate_observation::has_remote(&b.root))
+}
+
 // The registration a session's calls use: its binding's, or a fixture's.
 fn registration(
     scenario: Option<&Scenario>,
@@ -1104,6 +1110,7 @@ impl<S: Connection> Daemon<'_, S> {
             crate::hints::event_text(&session.binding.as_ref()?.root, event, values)
         };
         let read = sub.action == Action::Read;
+        let remote = can_push(session);
         let batch = batch.map(|mut b| {
             if let Some(binding) = &session.binding {
                 self.deploys.hold(&mut b, &binding.root, &session.live);
@@ -1113,7 +1120,7 @@ impl<S: Connection> Daemon<'_, S> {
             }
             b
         });
-        let said = batch.and_then(|b| output::wake_with(b, replay, read, &lookup));
+        let said = batch.and_then(|b| output::wake_with(b, replay, read, remote, &lookup));
         // Desktop is only told where its unread advice ends, so it hears of
         // removed names when it reads.
         let root = session.binding.as_ref().map(|b| b.root.clone());

@@ -37,6 +37,9 @@ fn fresh(home: &Path) -> Result<(), &'static str> {
             && name != super::TRACKING
             && name != super::TITLES
             && name != super::OFFERED
+            && name != super::UPDATES
+            && name != super::UPDATE_LOCK
+            && name != super::UPDATE_LOOKED
         {
             return Err(HOME);
         }
@@ -92,10 +95,13 @@ fn approve(
     {
         return Err(INVALID);
     }
+    let minutes = (challenge.expires_in / 60).max(1);
     writeln!(
         out,
-        "Open {origin}/app/start, sign in and enter {} to approve this machine.",
-        challenge.user_code
+        "To connect this computer, sign in and enter the code:\n\n  {origin}/app/start\n  {}\n\n\
+         Waiting for that. The code lasts {minutes} minute{}.",
+        challenge.user_code,
+        if minutes == 1 { "" } else { "s" }
     )
     .and_then(|()| out.flush())
     .map_err(|_| "cannot display login code")?;
@@ -112,21 +118,26 @@ fn approve(
     Err(EXPIRED)
 }
 
-/// Caller holds the daemon lock so a concurrent start cannot see partial setup.
+/// `ready` runs once the service has answered, before the code is shown: the
+/// caller takes the daemon lock there, so that a concurrent start cannot see
+/// partial setup and a login that never began ends no local session.
 pub fn pair(
     home: &Path,
     repository: RepositoryId,
     root: &Path,
     local: Option<(u16, &Path)>,
+    ready: impl FnOnce() -> std::io::Result<()>,
     out: &mut impl Write,
-) -> Result<(), &'static str> {
-    fresh(home)?;
+) -> std::io::Result<()> {
+    let refused = std::io::Error::other::<&'static str>;
+    fresh(home).map_err(refused)?;
     let endpoint = match local {
         None => Endpoint::Hosted,
-        Some((port, path)) => Endpoint::local(
-            port,
-            &fs::read(path).map_err(|_| "cannot read service certificate")?,
-        )?,
+        Some((port, path)) => {
+            let certificate =
+                fs::read(path).map_err(|_| refused("cannot read service certificate"))?;
+            Endpoint::local(port, &certificate).map_err(refused)?
+        }
     };
     let transport = endpoint.connect();
     let request = RepositoryStart {
@@ -134,7 +145,7 @@ pub fn pair(
         repository_name: substate_observation::repository_name(root),
     };
     super::analytics::forget_account(home);
-    let result = finish(home, repository, endpoint, &transport, &request, out);
+    let result = finish(home, repository, endpoint, &transport, &request, ready, out);
     if result.is_ok()
         && let Ok(remote) = super::Remote::open(home)
     {
@@ -162,9 +173,15 @@ fn finish(
     endpoint: Endpoint,
     transport: &super::Transport,
     request: &RepositoryStart,
+    ready: impl FnOnce() -> std::io::Result<()>,
     out: &mut impl Write,
-) -> Result<(), &'static str> {
-    let challenge = transport.post(START, request, None)?.ok_or(INVALID)?;
+) -> std::io::Result<()> {
+    let refused = std::io::Error::other::<&'static str>;
+    let challenge = transport
+        .post(START, request, None)
+        .and_then(|challenge| challenge.ok_or(INVALID))
+        .map_err(refused)?;
+    ready()?;
     let started = Instant::now();
     let grant = approve(
         challenge,
@@ -175,7 +192,8 @@ fn finish(
             started.elapsed()
         },
         |poll| transport.post(POLL, poll, None),
-    )?;
+    )
+    .map_err(refused)?;
     install(
         home,
         &Machine {
@@ -185,6 +203,7 @@ fn finish(
             cloud: None,
         },
     )
+    .map_err(refused)
 }
 
 #[cfg(test)]
@@ -230,7 +249,7 @@ mod tests {
         .unwrap();
         assert!(grant.token == "machine-grant");
         assert_eq!(elapsed, Duration::from_secs(4));
-        assert!(output.get_ref() == b"Open https://127.0.0.1:8080/app/start, sign in and enter XY24-ABCD to approve this machine.\n");
+        assert!(output.get_ref() == b"To connect this computer, sign in and enter the code:\n\n  https://127.0.0.1:8080/app/start\n  XY24-ABCD\n\nWaiting for that. The code lasts 1 minute.\n");
     }
 
     #[test]
@@ -279,6 +298,30 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         install(home.path(), &machine("machine-grant")).unwrap();
         home
+    }
+
+    #[test]
+    fn a_home_used_before_an_account_can_sign_in() {
+        let home = tempfile::tempdir().unwrap();
+        for file in [
+            DAEMON_LOCK,
+            STARTUP_LOCK,
+            super::super::TRACKING,
+            super::super::UPDATES,
+            super::super::UPDATE_LOCK,
+            super::super::UPDATE_LOOKED,
+        ] {
+            fs::write(home.path().join(file), "").unwrap();
+        }
+        fs::create_dir(home.path().join("l-0123456789ab")).unwrap();
+        assert!(fresh(home.path()).is_ok());
+    }
+
+    #[test]
+    fn a_home_with_a_credential_cannot_sign_in() {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(home.path().join("token"), "").unwrap();
+        assert!(fresh(home.path()).is_err());
     }
 
     #[test]

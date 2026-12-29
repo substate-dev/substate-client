@@ -10,7 +10,7 @@ also tells the one behind who pushed first.
 - **Works with Claude Code and Codex**, through a skill, or anything else that
   can run a command.
 - **Runs locally without an account.** Sign in to [substate.dev](https://substate.dev)
-  to include your other computers and your team.
+  to include your other computers and see a dashboard.
 - **Your code stays on your machine.** See [what is shared](#what-leaves-your-machine).
 
 Six agents given twelve tasks picked to overlap finished in about half the
@@ -98,15 +98,14 @@ Agents do this themselves once they have the skill. Install it for Claude Code
 and Codex with `substate skills install`, after
 [reading what it tells them](crates/client/SKILL.md).
 
-To connect a workspace, run `substate daemon stop`, which ends the local
-sessions, then `substate login`, and
-[approve the code in your browser](https://substate.dev/docs/onboarding).
+To sign in, run `substate login` and
+[approve the code in your browser](https://substate.dev/docs/onboarding). That
+ends the local sessions, so start them again after.
 
 ## What else it does
 
 Underneath is a small shared store. Any session can set a key to a JSON value,
-and a session that watches the key is woken when it changes. Here `login` and
-`expiry` are sessions, named with `substate start`.
+and a session that watches the key is woken when it changes.
 
 | To | Run |
 | --- | --- |
@@ -116,13 +115,15 @@ and a session that watches the key is woken when it changes. Here `login` and
 | Leave a note on lines for whoever edits them next | `substate comment src/send.ts:12-14 "The bank refuses batches over 20"` |
 | Report a failing test, and see who else it fails for | `substate fails login_test --seen` |
 
-Keys work in local sessions too. The other three need a connected workspace. The
+Keys work in local sessions too. The other three need an account. The
 [docs](https://substate.dev/docs) cover these, roles, GitHub and other
 integrations.
 
 ## What leaves your machine
 
-- **Local sessions:** nothing.
+- **Local sessions:** nothing about you or your work. `substate start` asks GitHub
+  whether a new release is out, at most three times a day, unless you run
+  `substate update --auto off`.
 - **Connected sessions:** your computer's hostname without its network, names
   and titles, Claude Code's own session titles among them unless you run
   `substate titles off`, the line an agent writes on what it is doing or needs from you under the
