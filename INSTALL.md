@@ -10,6 +10,10 @@ curl -fsSL https://substate.dev/install | sh
 and signature. On Linux the signature needs OpenSSL 3, and the installer
 warns if that is missing. Add `~/.local/bin` to your `PATH` if needed.
 
+It runs on macOS and Linux. On Windows, try it in WSL, with the checkout in
+WSL's own files. Under `/mnt/c` Linux isn't told when a file changes, so
+Substate would miss edits.
+
 In a terminal, it asks whether to track the repository you are in. A yes also
 starts a session there, on this computer only. Press Enter to install only, and
 later run `substate track`, then `substate start`. Then
@@ -25,17 +29,21 @@ if you want other computers or the dashboard.
 
 ## Agent skills
 
-The skill tells Codex and Claude Code when to read, set and watch. Install
+The skill tells coding agents when to read, set and watch. Install
 it once per user, and again after an upgrade:
 
 ```sh
 substate skills install
 ```
 
-It writes `skills/substate-before-coding/SKILL.md` for each tool it finds:
+It writes `skills/substate-before-coding/SKILL.md` in two places:
 
-- **Claude Code:** in `CLAUDE_CONFIG_DIR`, or `~/.claude`.
-- **Codex:** in `~/.agents`, if `CODEX_HOME` or `~/.codex` exists.
+- **`~/.agents`,** which most tools read: Antigravity, Codex, Copilot CLI,
+  Cursor, Gemini CLI, Goose, Grok Build, OpenClaw, opencode, pi, Windsurf and
+  Zed say so in their documentation.
+- **`CLAUDE_CONFIG_DIR`, or `~/.claude`,** for Claude Code, if it is there.
+
+For a tool that reads neither, copy the file to its own folder of skills.
 
 It replaces the skill's former name, `substate`. A skill you edited stays in
 place and the command reports it. `substate skills uninstall` removes the skill.

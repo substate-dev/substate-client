@@ -284,7 +284,7 @@ fn key_notice(n: &keys::Notice, lookup: &Lookup<'_>) -> String {
             _ => {}
         }
     }
-    if let Some(text) = pull_notice(n) {
+    if let Some(text) = closed_notice(n).or_else(|| pull_notice(n)) {
         return text;
     }
     let key = field(&n.key, 120);
@@ -304,6 +304,20 @@ fn key_notice(n: &keys::Notice, lookup: &Lookup<'_>) -> String {
             lookup
         )
     )
+}
+
+/// A pull request someone closed without merging it.
+fn closed_notice(n: &keys::Notice) -> Option<String> {
+    let branch = n
+        .key
+        .strip_prefix(substate_coordination::keys::LANDINGS)
+        .filter(|_| n.status == substate_coordination::github::CLOSED)?;
+    let link = n.link.as_deref()?;
+    Some(format!(
+        "The pull request for {} was closed without merging. Find out why before you go on with it. {}",
+        field(branch, 64),
+        field(link, 400)
+    ))
 }
 
 /// A review of a branch, or its fall from the merge queue. What people wrote
@@ -447,10 +461,10 @@ fn instruction(signal: &Signal, path: &str, remote: bool, lookup: &Lookup<'_>) -
             guidance(hints::OVERLAP, &[("path", raw)], lookup)
         ),
         Advice::Possible if signal.other.is_none() && signal.branch.is_none() => {
-            format!("Possible overlap in {path}. No one has precedence.")
+            format!("Possible overlap in {path}. Carry on: the first to push goes first.")
         }
         Advice::Possible => format!(
-            "Possible overlap in {path} with {}. No one has precedence: settle it with them before editing further.",
+            "Possible overlap in {path} with {}. Carry on: the first to push goes first.",
             other(signal)
         ),
         Advice::Note => format!(
@@ -604,7 +618,7 @@ fn met(signals: &[(usize, Signal)]) -> String {
     let tell = Who::of(&signals[0].1).address();
     let tell = tell.filter(|_| others.len() == 1).unwrap_or("OTHER");
     let todo = format!(
-        "Carry on: the first to push goes first. If your part stands alone, push it now. If you're solving the same thing, settle it: substate tell {tell} \"one line\"."
+        "Carry on: the first to push goes first. If your part stands alone, push it now. If you're solving the same thing, or the order matters because one of you is rewriting this code, agree it now: substate tell {tell} \"one line\"."
     );
     let places = |signals: &[(usize, Signal)]| places(signals, |_| None);
     let who = match &others[..] {

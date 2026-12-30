@@ -9,6 +9,8 @@ pub const READ: &str = "/v1/state/read";
 pub const WATCH: &str = "/v1/state/watch";
 pub const WRITE: &str = "/v1/state/write";
 pub const BINDINGS: &str = "/v1/state/bindings";
+/// A CI's report as a form, for one line of curl.
+pub const CI: &str = "/v1/ci";
 /// A typed record a source reports one check's result as.
 pub const CHECK: &str = "check/v1";
 /// A typed record a source reports one deploy attempt's outcome as.
@@ -118,7 +120,7 @@ pub struct Check {
 
 /// A `rollout/v1` value: how one attempt to deploy the commit its evidence
 /// names to `environment` ended. Attempts order one key's reports.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rollout {
     pub status: Outcome,
@@ -300,9 +302,12 @@ impl Policy {
 
     /// Whether this scope and `other` could name the same key.
     pub fn overlaps(&self, other: &Self) -> bool {
-        self.keys
-            .iter()
-            .any(|a| other.keys.iter().any(|b| overlaps(a, b)))
+        other.keys.iter().any(|scope| self.names(scope))
+    }
+
+    /// Whether this scope could name a key that the entry `scope` does.
+    pub fn names(&self, scope: &str) -> bool {
+        self.keys.iter().any(|own| overlaps(own, scope))
     }
 
     /// One to [`MAX_SCOPES`] entries, each a key or `KEY/**`, none naming

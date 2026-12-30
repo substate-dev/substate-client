@@ -20,6 +20,11 @@ const FORMER: &str = "substate";
 // so each release can replace the one before. Never trust a heading, a
 // version string or a marker alongside a potentially edited guide.
 const RELEASED: &[(u64, &str)] = &[
+    // 0.1.33
+    (
+        8686,
+        "01c6c43b43e0472f634d8d0bc90c8ea2eb70ce26e64e605dbc1d85d905252ef5",
+    ),
     // 0.1.32
     (
         23323,
@@ -227,7 +232,10 @@ fn location(var: &str, fallback: Option<PathBuf>) -> io::Result<PathBuf> {
 
 struct Tool {
     name: &'static str,
+    /// The folder with the user's own instructions for it.
     config: PathBuf,
+    /// What must be there before its guide is installed.
+    needs: PathBuf,
     /// Holds its skills.
     root: PathBuf,
 }
@@ -241,18 +249,24 @@ impl Tool {
     }
 }
 
+/// The one folder of skills that most tools read.
+const SHARED: &str = "Shared";
+
 fn tools(home: &Path) -> io::Result<[Tool; 2]> {
     let codex = location("CODEX_HOME", Some(home.join(".codex")))?;
     let claude = location("CLAUDE_CONFIG_DIR", Some(home.join(".claude")))?;
     Ok([
+        // Codex reads this directory even with a custom CODEX_HOME, and so do
+        // most other tools (docs/install.md lists them). It waits for none.
         Tool {
-            name: "Codex",
+            name: SHARED,
             config: codex,
-            // Codex reads this directory even with a custom CODEX_HOME.
+            needs: home.to_owned(),
             root: home.join(".agents"),
         },
         Tool {
             name: "Claude Code",
+            needs: claude.clone(),
             root: claude.clone(),
             config: claude,
         },
@@ -278,7 +292,7 @@ pub(super) fn unmentioned() -> io::Result<Vec<PathBuf>> {
             let text = fs::read(&file).unwrap_or_default();
             (file, String::from_utf8_lossy(&text).to_lowercase())
         };
-        let (file, text) = if tool.name == "Codex" {
+        let (file, text) = if tool.name == SHARED {
             // Codex reads an override in place of the ordinary file.
             let over = read("AGENTS.override.md");
             if over.1.trim().is_empty() {
@@ -301,7 +315,7 @@ pub(super) fn unmentioned() -> io::Result<Vec<PathBuf>> {
 pub(super) fn refresh() -> io::Result<()> {
     for tool in tools(&location("HOME", None)?)? {
         if tool.has_guide() {
-            let _ = manage(&tool.config, &tool.root, Action::Install);
+            let _ = manage(&tool.needs, &tool.root, Action::Install);
         }
     }
     Ok(())
@@ -320,8 +334,11 @@ pub(super) fn run(words: &[&str]) -> io::Result<()> {
     let mut out = io::stdout().lock();
     let mut errors = Vec::new();
     // Uninstall can still find the guide after the tool itself was removed.
-    for Tool { name, config, root } in tools(&home)? {
-        match manage(&config, &root, action) {
+    for Tool {
+        name, needs, root, ..
+    } in tools(&home)?
+    {
+        match manage(&needs, &root, action) {
             Ok(status) => writeln!(out, "{name} skill: {status}")?,
             Err(why) => errors.push(format!("{name} skill: {why}")),
         }
@@ -353,13 +370,13 @@ fn directory(path: &Path, create: bool) -> io::Result<bool> {
     }
 }
 
-fn manage(config: &Path, root: &Path, action: Action) -> io::Result<&'static str> {
+fn manage(needs: &Path, root: &Path, action: Action) -> io::Result<&'static str> {
     let install = action == Action::Install;
-    if install && !directory(config, false)? {
+    if install && !directory(needs, false)? {
         return Ok("tool not detected. Open it first, then retry.");
     }
-    // Only the shared Codex root may need creating. Never create an agent config.
-    if (!install || root != config) && !directory(root, install)? {
+    // Only the shared root may need creating. Never create an agent config.
+    if (!install || root != needs) && !directory(root, install)? {
         return Ok("not installed");
     }
     let skills = root.join("skills");

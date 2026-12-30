@@ -48,7 +48,9 @@ fn eligible(path: &str) -> bool {
 fn inspect(path: &str, body: &str, result: &mut Vec<Candidate>) {
     // A script that sends statuses: to a signed webhook, or as an integration source.
     let publisher = path.ends_with(".sh")
-        && (body.contains("SUBSTATE_WEBHOOK_URL") || body.contains("/v1/state/write"));
+        && ["SUBSTATE_WEBHOOK_URL", "/v1/state/write", "/v1/ci"]
+            .iter()
+            .any(|sent| body.contains(sent));
     for (index, raw) in body.lines().enumerate() {
         let line = raw.trim();
         if line.starts_with('#') || line.is_empty() {
@@ -75,7 +77,7 @@ fn inspect(path: &str, body: &str, result: &mut Vec<Candidate>) {
         }
         if publisher && line.starts_with("--data ") && line.contains("${SUBSTATE_WEBHOOK_URL") {
             add("webhook", None);
-        } else if publisher && line.contains("/v1/state/write\"") {
+        } else if publisher && (line.contains("/v1/state/write\"") || line.contains("/v1/ci\"")) {
             add("source", None);
         } else if publisher && line.contains("status \"land/$") {
             add("landing", None);
@@ -221,7 +223,7 @@ mod tests {
         let mut found = Vec::new();
         inspect(
             "ops/say.sh",
-            "    \"$base/v1/state/write\" >/dev/null && return 0\nstatus \"deploy/$app\" \"$how\"\nstatus master ok",
+            "    \"$base/v1/ci\" >/dev/null && return 0\nstatus \"deploy/$app\" \"$how\"\nstatus master ok",
             &mut found,
         );
         let kinds: Vec<_> = found.iter().map(|c| (c.line, c.kind.as_str())).collect();

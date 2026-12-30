@@ -8,7 +8,7 @@ pub mod rows;
 use checks::Branch;
 pub use checks::PUSHES;
 use std::collections::{BTreeMap, BTreeSet};
-use substate_protocol::github::{Change, Fact, Notice, Operation, Record, Status};
+use substate_protocol::github::{Change, Fact, Notice, Operation, Pull, Record, Status};
 use substate_protocol::keys::{self, About, BuiltIn, HEADS, HEALTH, built_in_key};
 use substate_protocol::{SessionId, WorkingSet};
 
@@ -55,7 +55,10 @@ impl State {
                 link,
             } => {
                 pulls::moved(&mut self.pulls, *number, branch, state, link);
-                return Vec::new();
+                return match state {
+                    Pull::Merged(commit) => self.merged(branch, commit, position, active),
+                    _ => Vec::new(),
+                };
             }
             Change::Renamed | Change::Revoked => return Vec::new(),
         };
@@ -123,6 +126,22 @@ impl State {
             deliveries.extend(target.checks(active, push.status(), &mut self.informed));
         }
         deliveries
+    }
+
+    /// Whose lines a merged pull request changed. The push that merged it
+    /// tells those who work on the commit it started from, whichever of the
+    /// two GitHub sends first, so this tells only the others.
+    fn merged(&self, branch: &str, commit: &str, position: u64, active: &Active) -> Deliveries {
+        let before = self.default_head().and_then(|(default, head)| {
+            if head == commit {
+                default.superseded.last().map(String::as_str)
+            } else {
+                Some(head)
+            }
+        });
+        let mut told = overlapped(active, (branch, commit), &self.default_branch, position);
+        told.retain(|(id, _)| Some(active[id].base.as_str()) != before);
+        told
     }
 
     fn reset_health(&mut self) {
@@ -375,6 +394,9 @@ pub fn landing(key: &str, value: &keys::Json, commit: &str) -> Option<(String, S
     (value.as_str() == Some("landed")).then(|| (branch.to_owned(), commit.to_owned()))
 }
 
+/// What a branch's `land/` key says once its pull request closed unmerged.
+pub const CLOSED: &str = "closed";
+
 /// Whether a CI says it is still testing a landing or a trial of a branch. Its
 /// end is what wakes, so this is only there to read.
 #[must_use]
@@ -404,11 +426,28 @@ pub fn reported(
     let Some(default) = default else {
         return (Vec::new(), BTreeMap::new());
     };
+    let notices = overlapped(active, (branch, commit), default, position);
+    let head = BuiltIn {
+        value: commit.into(),
+        commit: Some(commit.into()),
+        ..BuiltIn::default()
+    };
+    (notices, BTreeMap::from([(branch_words(default), head)]))
+}
+
+/// Each session whose lines a landed branch changed, and where, by what the
+/// sessions on that branch last reported.
+fn overlapped(
+    active: &Active,
+    (branch, commit): (&str, &str),
+    default: &str,
+    position: u64,
+) -> Deliveries {
     let mut coordinator = crate::Coordinator::default();
     for (at, (session, work)) in (1..).zip(active) {
         coordinator.apply(session, at, work.clone());
     }
-    let notices = coordinator
+    coordinator
         .landed(branch)
         .into_iter()
         .map(|(session, path, lines)| {
@@ -422,13 +461,7 @@ pub fn reported(
             };
             (session, notice)
         })
-        .collect();
-    let head = BuiltIn {
-        value: commit.into(),
-        commit: Some(commit.into()),
-        ..BuiltIn::default()
-    };
-    (notices, BTreeMap::from([(branch_words(default), head)]))
+        .collect()
 }
 
 /// The key of a branch's health, as GitHub reports it.

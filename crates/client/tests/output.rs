@@ -363,7 +363,8 @@ fn lines_met_before_a_push_wake_and_say_to_carry_on() {
         text.lines().next().unwrap(),
         "ENG-57 on fix-login (\"Fix login bug\") is changing src/lib.rs lines 44–46 too. No one has pushed yet. \
          Carry on: the first to push goes first. If your part stands alone, push it now. If you're \
-         solving the same thing, settle it: substate tell fix-login \"one line\"."
+         solving the same thing, or the order matters because one of you is rewriting this code, \
+         agree it now: substate tell fix-login \"one line\"."
     );
 }
 
@@ -454,6 +455,13 @@ fn a_review_and_a_failed_check_say_where_to_look() {
             "left",
             Some("ci failure"),
             "topic fell out of the merge queue. GitHub's reason: ci failure.",
+        ),
+        (
+            "land/topic",
+            "closed",
+            None,
+            "The pull request for topic was closed without merging. Find out why before \
+             you go on with it. https://github.com/o/r/pull/12",
         ),
         (
             "substate/health/topic",
@@ -828,6 +836,19 @@ fn one_on_an_issue_others_have_is_told_who() {
     );
     assert!(
         line.ends_with("substate read substate/sessions/3e0cfe72"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_possible_overlap_says_to_carry_on_like_any_other() {
+    let text = advised(&[Signal {
+        advice: Advice::Possible,
+        ..about("fix-login", "login")
+    }]);
+    let line = text.lines().next().unwrap();
+    assert!(
+        line.ends_with("Carry on: the first to push goes first."),
         "{line}"
     );
 }

@@ -96,10 +96,11 @@ pub(super) fn moved(
     link: &str,
 ) {
     let left = match state {
-        github::Pull::Closed => {
+        github::Pull::Merged(_) | github::Pull::Stacked | github::Pull::Closed => {
             pulls.remove(&number);
             return;
         }
+        github::Pull::Open => return,
         github::Pull::Queued => None,
         github::Pull::Left(reason) => Some(reason.clone()),
     };

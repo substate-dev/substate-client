@@ -443,3 +443,59 @@ fn a_disconnected_tracker_leaves_its_prefix() {
     assert_eq!(gone.value("issue/linear/1"), None);
     assert_eq!(issue_of(&gone, "a")[0], "ENG-42");
 }
+
+const PULL: &str = "https://github.com/o/r/pull/12";
+
+impl Board {
+    /// GitHub says this of the pull request from `Topic`.
+    fn pulled(self, state: &Pull) -> Self {
+        self.next(|store, ctx| {
+            store.pull("Topic", state, PULL, ctx);
+        })
+    }
+}
+
+/// `a` is on `Topic`, and has gone on since it pushed.
+fn on_pull() -> Board {
+    board().with("a", work().at("Topic", "later"))
+}
+
+fn merged() -> Pull {
+    Pull::Merged(sha('1'))
+}
+
+#[test]
+fn a_merged_or_closed_pull_request_wakes_its_session_once() {
+    for (state, word) in [(merged(), "landed"), (Pull::Closed, "closed")] {
+        let board = on_pull().pulled(&state);
+        let notice = board.notice("a", "land/topic");
+        assert_eq!((notice.status.as_str(), notice.kind), (word, Kind::Changed));
+        assert_eq!(notice.link.as_deref(), Some(PULL));
+        assert_eq!(board.told("b"), NOBODY);
+        assert_eq!(board.reads("a").pulled(&state).told("a"), NOBODY);
+    }
+}
+
+#[test]
+fn a_merge_is_a_landing_and_a_close_is_not() {
+    let landing = |state| {
+        let mut landing = None;
+        on_pull().next(|store, ctx| landing = store.pull("Topic", &state, PULL, ctx));
+        landing
+    };
+    assert_eq!(landing(merged()), Some(("topic".into(), sha('1'))));
+    assert_eq!(landing(Pull::Closed), None);
+}
+
+#[test]
+fn a_pull_request_opened_again_is_no_longer_closed() {
+    let again = |state| on_pull().pulled(&state).pulled(&Pull::Open);
+    assert_eq!(again(Pull::Closed).value("land/topic"), None);
+    assert_eq!(again(merged()).value("land/topic"), Some("landed".into()));
+}
+
+#[test]
+fn a_ci_that_reports_landings_has_the_say_over_a_pull_request() {
+    let held = ci().value("land/topic");
+    assert_eq!(ci().pulled(&Pull::Closed).value("land/topic"), held);
+}

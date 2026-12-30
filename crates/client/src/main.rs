@@ -10,6 +10,7 @@ mod discovery;
 mod failures;
 mod git_setup;
 mod groups;
+mod guide;
 mod hints;
 mod identity;
 mod listener;
@@ -410,6 +411,7 @@ fn run(args: &[&str], joins: bool, line: Option<Line>) -> io::Result<()> {
         ["watch", "--role", name, "--release"] => {
             return roles::release(name, &session()?, line);
         }
+        ["guide", words @ ..] => return guide::run(words),
         ["prompt", role] => return roles::prompt(role, &session()?),
         ["comment", words @ ..] => return comments::comment(words, &session()?),
         ["comments", words @ ..] => return comments::list(words, &session()?),

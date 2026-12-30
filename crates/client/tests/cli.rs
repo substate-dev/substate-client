@@ -1495,20 +1495,21 @@ fn skills_are_installed_by_a_command_of_their_own() {
 }
 
 #[test]
-fn skills_leave_a_user_with_no_tool_as_they_were() {
+fn skills_reach_a_user_of_any_other_tool() {
     let run = Run::new();
-    let said = run.cli(INSTALL);
-    run.cli(UNINSTALL);
-    assert!(said.contains("not detected"), "{said}");
-    assert_eq!(fs::read_dir(run.user()).unwrap().count(), 0);
+    run.cli(INSTALL);
+    assert!(fs::read(guide(&run.user().join(".agents"))).unwrap() == GUIDE);
 }
 
 #[test]
 fn skills_skip_the_tools_a_user_has_not_set_up() {
-    let run = with_tools(&[".claude"]);
-    run.cli(INSTALL);
-    assert!(guide(&run.user().join(".claude")).is_file());
-    assert!(!run.user().join(".agents").exists());
+    let run = Run::new();
+    let said = run.cli(INSTALL);
+    assert!(
+        said.contains("Claude Code skill: tool not detected"),
+        "{said}"
+    );
+    assert!(none_exist(run.user(), &[".claude", ".codex"]));
     assert!(!run.home.exists());
 }
 
@@ -1618,9 +1619,6 @@ fn skills_never_replace_a_users_edits() {
 fn redirected() -> [(Run, PathBuf); 2] {
     [".agents", "claude-override"].map(|root| {
         let run = with_tools(&["other"]);
-        if root == ".agents" {
-            fs::create_dir(run.user().join(".codex")).unwrap();
-        }
         let other = run.user().join("other");
         symlink(&other, run.user().join(root)).unwrap();
         (run, other)

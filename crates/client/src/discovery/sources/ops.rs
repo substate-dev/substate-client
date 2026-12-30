@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 const SEND: &str = r#"ZIRC_STATE=passed ZIRC_DEPLOYED=$(printf '%s\n' $1 | paste -sd ' ' -) ops/say.sh "$(agents)" deploy "#;
 const LOOP: &str = "for app in ${ZIRC_DEPLOYED:-${ZIRC_DEPLOY_FAILED:-}}; do";
 /// ops/say.sh's write, as Substate's `ci` source, of what `status` was given.
-const WRITE: &str = r#""$base/v1/state/write" "#;
+const WRITE: &str = r#""$base/v1/ci" "#;
 
 fn wired(lib: &str, say: &str) -> bool {
     if !lib.lines().any(|line| line.trim_start().starts_with(SEND)) {
@@ -138,7 +138,7 @@ mod tests {
     const ROW: &str =
         "api-v2 ops system api app image deploy/ops/kustomization.yaml ops server land";
     const SAY: &str = r#"status() {
-    "$base/v1/state/write" >/dev/null && return 0
+    "$base/v1/ci" >/dev/null && return 0
 }
 deploy)
     for app in ${ZIRC_DEPLOYED:-${ZIRC_DEPLOY_FAILED:-}}; do
@@ -150,7 +150,7 @@ deploy)
         let lib = format!("APPS=\"\n{ROW}\n\"\n{SEND}message");
         assert_eq!(deployments(&lib, SAY), [(2, "deploy/api-v2".into())]);
         assert!(deployments(&lib.replace(SEND, ""), SAY).is_empty());
-        for token in ["/v1/state/write", LOOP, "deploy/$app", "done"] {
+        for token in ["/v1/ci", LOOP, "deploy/$app", "done"] {
             assert!(deployments(&lib, &SAY.replace(token, "changed")).is_empty());
         }
     }

@@ -19,7 +19,7 @@ const GROUPS: [(&str, &[&str]); 6] = [
     (
         "Shared state",
         &[
-            "set", "read", "keys", "watch", "unwatch", "tell", "rule", "prompt", "mcp",
+            "set", "read", "keys", "watch", "unwatch", "tell", "rule", "prompt", "guide", "mcp",
         ],
     ),
     ("Comments on code", &["comment", "comments"]),
@@ -248,6 +248,16 @@ enum Command {
         /// The role, such as coordinator.
         #[arg(value_name = "ROLE")]
         name: String,
+    },
+    /// Print what an agent does about one topic, such as overlaps
+    #[command(
+        long_about = "Print what an agent does about one topic, such as overlaps: the detail its\n\
+            skill leaves out. Without TOPIC, list the topics. It needs no login and no\n\
+            session."
+    )]
+    Guide {
+        #[arg(value_name = "TOPIC")]
+        topic: Option<String>,
     },
     /// List keys people set, or every key a pattern covers
     #[command(
@@ -490,7 +500,7 @@ enum Command {
             num_args = 0..=1, default_missing_value = "")]
         auto: Option<String>,
     },
-    /// Install or remove the Codex and Claude Code guides
+    /// Install or remove the guide for your coding agents
     Skills {
         #[command(subcommand)]
         action: SkillsCommand,
@@ -671,6 +681,7 @@ impl Cli {
             | Command::Unwatch { .. }
             | Command::Rule { .. }
             | Command::Prompt { .. }
+            | Command::Guide { .. }
             | Command::Tell { .. }
             | Command::Comment { .. }
             | Command::Comments { .. }
@@ -819,6 +830,12 @@ fn state(command: Command, mut word: impl FnMut(&str)) {
         Command::Prompt { name } => {
             for part in ["prompt", &name] {
                 word(part);
+            }
+        }
+        Command::Guide { topic } => {
+            word("guide");
+            if let Some(topic) = &topic {
+                word(topic);
             }
         }
         Command::Keys { prefix } => {

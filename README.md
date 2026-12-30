@@ -7,8 +7,8 @@ live, the agent waiting to test it can pick up where it left off. Other agents
 carry on with their own work. If two agents change the same lines, Substate
 also tells the one behind who pushed first.
 
-- **Works with Claude Code and Codex**, through a skill, or anything else that
-  can run a command.
+- **Works with most coding agents**, through a skill, and with anything else
+  that can run a command.
 - **Runs locally without an account.** Sign in to [substate.dev](https://substate.dev)
   to include your other computers and see a dashboard.
 - **Your code stays on your machine.** See [what is shared](#what-leaves-your-machine).
@@ -94,8 +94,8 @@ substate start            # in each linked worktree
 substate watch            # exits with advice when another session is in the way
 ```
 
-Agents do this themselves once they have the skill. Install it for Claude Code
-and Codex with `substate skills install`, after
+Agents do this themselves once they have the skill. Install it with
+`substate skills install`, after
 [reading what it tells them](crates/client/SKILL.md).
 
 To sign in, run `substate login` and

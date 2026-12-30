@@ -92,8 +92,14 @@ pub enum Pull {
     Queued,
     /// It fell out of the merge queue, for GitHub's reason.
     Left(String),
-    /// Merged or closed: nothing more to say of it.
+    /// Merged into the default branch, as this commit.
+    Merged(String),
+    /// Merged into another branch, where it hasn't landed yet.
+    Stacked,
+    /// Closed without merging.
     Closed,
+    /// Opened, or opened again after it was closed.
+    Open,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -368,9 +368,9 @@ mod tests {
             )
         );
         assert_eq!(
-            line("Possible overlap in a.rs. No one has precedence."),
+            line("Possible overlap in a.rs. Carry on: the first to push goes first."),
             format!(
-                "{} overlap in a.rs. No one has precedence.",
+                "{} overlap in a.rs. Carry on: the first to push goes first.",
                 styled(Style::Warn, "Possible")
             )
         );

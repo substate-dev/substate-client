@@ -698,3 +698,38 @@ fn a_red_branch_says_where_a_check_failed_until_it_recovers() {
     assert_eq!(detail(&red).as_deref(), Some("src/app.rs line 42"));
     assert_eq!(detail(&red.checked("topic", "a", Passed, 2)), None);
 }
+
+/// `topic` merged as `new` onto `base`. It and `peer` started from `older`,
+/// and `near` from `base`, all in the same lines.
+fn merged(facts: &[Fact]) -> Vec<String> {
+    let on = |name, head, base| on(name, head, base).branch(name).and("code", 2..=6);
+    let repo = repo()
+        .pushed("trunk", "older", "base")
+        .with("own", on("topic", "tip", "older"))
+        .with("peer", on("other", "there", "older"))
+        .with("near", on("third", "here", "base"));
+    let hear = |(repo, mut heard): (Repo, Vec<_>), fact: &Fact| {
+        let repo = repo.hears(fact);
+        heard.extend(repo.told().iter().map(|(to, _)| (*to).to_owned()));
+        (repo, heard)
+    };
+    let (_, mut heard) = facts.iter().fold((repo, vec![]), hear);
+    heard.sort();
+    heard
+}
+
+#[test]
+fn a_merge_tells_each_session_in_its_lines_once_in_either_order() {
+    let push = landing();
+    let merge = pull(Pull::Merged("new".into()));
+    for facts in [[push.clone(), merge.clone()], [merge, push]] {
+        assert_eq!(merged(&facts), ["near", "peer"]);
+    }
+}
+
+#[test]
+fn a_pull_request_that_did_not_land_tells_no_one_of_its_lines() {
+    for state in [Pull::Closed, Pull::Stacked, Pull::Open] {
+        assert_eq!(merged(&[pull(state)]), <[String; 0]>::default());
+    }
+}

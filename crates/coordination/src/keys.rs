@@ -5,6 +5,7 @@ pub mod sessions;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use substate_protocol::github::Pull;
 use substate_protocol::issues::{self, Prefixes};
 use substate_protocol::keys::{
     ADVICE, About, BUILT_IN_SOURCE, BuiltIn, Deploy, EXPIRY_SOURCE, Json, Kind, MAX_RULES,
@@ -176,7 +177,7 @@ struct Entry {
 }
 
 /// A key's value. Its one variant is the tag stores save it with.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 enum Value {
     Custom {
         value: substate_protocol::keys::Json,
@@ -1051,6 +1052,50 @@ impl Store {
     /// Whether an integration source's scope names `key`.
     fn owned(&self, key: &str) -> bool {
         self.owners.keys().any(|scope| watches(scope, key))
+    }
+
+    /// How a pull request ended, in its branch's `land/` key, as a CI of
+    /// one's own reports a landing. It wakes the session on the branch. A key
+    /// a source sets is the source's to say. Returns a new landing's branch
+    /// and commit.
+    pub fn pull(
+        &mut self,
+        branch: &str,
+        state: &Pull,
+        link: &str,
+        ctx: &Context<'_>,
+    ) -> Option<(String, String)> {
+        let key = format!("{LANDINGS}{}", crate::github::branch_words(branch));
+        if substate_protocol::keys::validate_key(&key).is_err() || self.owned(&key) {
+            return None;
+        }
+        let held = self.entries.get(&key).map(|entry| &entry.value);
+        let (value, commit) = match state {
+            Pull::Merged(commit) => ("landed".into(), Some(commit.clone())),
+            Pull::Closed => (crate::github::CLOSED.into(), None),
+            // It is under way again, so its last end no longer stands.
+            Pull::Open if matches!(held, Some(Value::Custom { value, .. }) if value == crate::github::CLOSED) => {
+                (Json::Null, None)
+            }
+            Pull::Open | Pull::Stacked | Pull::Queued | Pull::Left(_) => return None,
+        };
+        let about = (!value.is_null()).then(|| About::Branch(branch.to_owned()));
+        let landing = commit
+            .as_deref()
+            .and_then(|commit| crate::github::landing(&key, &value, commit));
+        let value = Value::Custom {
+            link: (!value.is_null()).then(|| link.to_owned()),
+            value,
+            commit,
+            detail: None,
+        };
+        // Leaving the merge queue and closing each say that it ended.
+        if held == Some(&value) {
+            return None;
+        }
+        let source = ctx.source(Writer::Service, BUILT_IN_SOURCE);
+        self.write_reflection(vec![(key, value, about)], &source, ctx);
+        landing
     }
 
     /// Make the keys `source`'s grant names hold exactly `current`, and only
