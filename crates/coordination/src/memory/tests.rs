@@ -1,7 +1,7 @@
 //! The engine behind one person's sessions, as their clients use it.
 use super::*;
 use substate_protocol::keys::{Operation, Record};
-use substate_protocol::{Advice, MachineId, PersonId, RepositoryId};
+use substate_protocol::{Advice, Doing, Lines, MachineId, PersonId, RepositoryId};
 use substate_testkit::keys::{landed, set, state, watch};
 use substate_testkit::{FILE, Work, editing, id, lines, pushed, sha, work};
 
@@ -56,6 +56,13 @@ impl Local {
             .keys(&actor(name), state(key))
             .unwrap()
             .remove(0)
+    }
+
+    /// Whose lines the session's meet with no one in line, and where.
+    fn crosses(&mut self, name: &str) -> Vec<(String, Vec<Lines>)> {
+        let crossings = self.service.crossings(&actor(name)).unwrap();
+        let one = |c: Crossing| (c.other, c.places.into_values().flatten().collect());
+        crossings.into_iter().map(one).collect()
     }
 
     /// What wakes a session that has heard all up to this position.
@@ -123,6 +130,64 @@ fn lines_that_meet_before_a_push_wake_only_the_second_there() {
     assert!(batch.signals().all(|signal| signal.early));
     assert_eq!(met.wakes("expiry", batch.position), None);
     assert_eq!(met.wakes("login", 0), None);
+}
+
+/// An edit to these lines, on a branch not pushed yet.
+fn unpushed(span: std::ops::RangeInclusive<u32>) -> WorkingSet {
+    work().and(FILE, span)
+}
+
+/// `login` and `expiry` change some of the same lines and neither has pushed.
+fn crossing() -> Local {
+    local()
+        .reports("login", unpushed(1..=5))
+        .reports("expiry", unpushed(4..=6))
+}
+
+#[test]
+fn both_sides_of_a_crossing_can_ask_where_it_is() {
+    let mut both = crossing().reports("apart", unpushed(20..=21));
+    let shared = || vec![lines(4..=5)];
+    assert_eq!(both.crosses("login"), [("expiry".into(), shared())]);
+    assert_eq!(both.crosses("expiry"), [("login".into(), shared())]);
+    assert_eq!(both.crosses("apart"), []);
+}
+
+#[test]
+fn a_crossing_ends_once_either_has_a_place_in_line_or_leaves() {
+    let ahead = crossing().reports("expiry", pushed(4..=6));
+    let gone = crossing().does("expiry", Operation::End);
+    for mut after in [ahead, gone] {
+        assert_eq!(after.crosses("login"), []);
+    }
+}
+
+#[test]
+fn sessions_in_one_checkout_cross_no_one_there() {
+    let here = || WorkingSet {
+        checkout: Some("c".repeat(32)),
+        ..unpushed(1..=5)
+    };
+    let mut beside = local().reports("login", here()).reports("expiry", here());
+    assert_eq!(beside.crosses("login"), []);
+}
+
+#[test]
+fn a_crossing_says_what_the_other_last_said_it_does() {
+    let doing = Doing {
+        text: "Splitting it".into(),
+        at: 1,
+        needs_you: false,
+        // As the wake at the crossing leaves it.
+        past: true,
+    };
+    let says = WorkingSet {
+        doing: Some(doing.clone()),
+        ..unpushed(4..=6)
+    };
+    let mut both = crossing().reports("expiry", says);
+    let crossings = both.service.crossings(&actor("login")).unwrap();
+    assert_eq!(crossings[0].doing, Some(doing));
 }
 
 #[test]

@@ -121,6 +121,7 @@ pub enum Request {
     Failures {
         operation: crate::failures::Operation,
     },
+    Crossings,
     Repository {
         operation: crate::github::Operation,
     },
@@ -150,6 +151,9 @@ pub enum Response {
     },
     Failures {
         answer: crate::failures::Answer,
+    },
+    Crossings {
+        crossings: Vec<crate::Crossing>,
     },
     Repository {
         records: Vec<crate::github::Record>,
@@ -212,6 +216,14 @@ impl Frame<Request> {
                 }
                 Response::Failures {
                     answer: service.failures(authenticated, operation)?,
+                }
+            }
+            Request::Crossings => {
+                if !matches!(authenticated.scope.audience, crate::Audience::Personal(_)) {
+                    return Err("crossings require a personal audience");
+                }
+                Response::Crossings {
+                    crossings: service.crossings(authenticated)?,
                 }
             }
             Request::Repository { operation } => Response::Repository {

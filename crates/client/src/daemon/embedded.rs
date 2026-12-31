@@ -4,7 +4,7 @@ use super::{Connection, Peer};
 use std::time::Duration;
 use substate_coordination::Memory;
 use substate_protocol::{
-    Batch, Registration, Service, WorkingSet,
+    Batch, Crossing, Registration, Service, WorkingSet,
     keys::{Operation, Record},
 };
 
@@ -55,6 +55,10 @@ impl Service for Local {
         self.status_changed |= setting;
         self.changed |= write;
         Ok(result)
+    }
+
+    fn crossings(&mut self, actor: &Registration) -> Result<Vec<Crossing>, &'static str> {
+        self.memory.crossings(actor)
     }
 
     fn wait(&self, actor: &Registration, after: u64) -> Result<Option<Batch>, &'static str> {

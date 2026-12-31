@@ -23,6 +23,13 @@ agree it now with `substate tell`. Otherwise the first to push goes first.
 Substate doesn't record what you agree: whoever goes second holds its push
 until the other has pushed.
 
+Right before your first push, `substate watch --now` says who else is changing
+your lines without having pushed, and fails, so that a push chained to it with
+`&&` doesn't run. It does so once for each session and file. If the two changes
+can't both be right, such as two rules for one price, don't let the order of
+your pushes decide: ask the user with `substate start --needs-you "the choice"`
+and hold your push until they answer. Otherwise push.
+
 ## Another is ahead of you
 
 Finish and test your work. Then:

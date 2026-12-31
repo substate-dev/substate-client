@@ -29,7 +29,7 @@ to do anything.
 ## What `--doing` and `--needs-you` show
 
 The people you share the repository with see the line on the dashboard, and it
-wakes no one. A wake or a new branch makes a `--doing` line old, and your next
+wakes no one. A session about to push lines you are changing too is told it. A wake or a new branch makes a `--doing` line old, and your next
 command says so.
 
 `--needs-you` puts the session under **Needs you** on their dashboard, until

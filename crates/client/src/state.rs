@@ -36,6 +36,10 @@ pub struct Session {
     // The news of failing tests told since the service last heard which.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<u64>,
+    // The crossings it was warned of before a push: the other session's name
+    // and the path.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub warned: BTreeSet<(String, String)>,
     // A socket is evidence only for the process that owns it.
     #[serde(skip)]
     pub waiting: bool,

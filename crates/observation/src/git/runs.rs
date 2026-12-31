@@ -22,6 +22,14 @@ pub fn contains(root: &Path, commit: &str, of: &str) -> Option<bool> {
     }
 }
 
+/// Whether the checkout has a commit that no remote branch here holds.
+pub fn unpushed(root: &Path) -> bool {
+    git(root)
+        .args(["rev-list", "-n", "1", "HEAD", "--not", "--remotes"])
+        .output()
+        .is_ok_and(|out| out.status.success() && !out.stdout.is_empty())
+}
+
 /// A run in this worktree as it is now, or one of `at` as committed.
 pub fn run(root: &Path, at: Option<&str>) -> io::Result<Run> {
     let name = at.unwrap_or("HEAD");
@@ -75,6 +83,28 @@ mod tests {
         repo.write("new.txt", "");
         assert_eq!(run(&repo.linked, Some("main")).unwrap(), main);
         assert!(run(&repo.linked, Some("nowhere")).is_err());
+    }
+
+    /// A branch from a remote's main, with one edit.
+    fn edited() -> Repo {
+        let repo = Repo::new();
+        repo.remote("origin", "https://example.com/repo", "main", &repo.base);
+        repo.write(FILE, "two\n");
+        repo
+    }
+
+    #[test]
+    fn an_edit_is_nothing_to_push_yet() {
+        assert!(!unpushed(&edited().linked));
+    }
+
+    #[test]
+    fn a_commit_is_unpushed_until_a_remote_branch_holds_it() {
+        let repo = edited();
+        let tip = repo.commit("two");
+        let before = unpushed(&repo.linked);
+        repo.fetched("origin/topic", &tip);
+        assert_eq!([before, unpushed(&repo.linked)], [true, false]);
     }
 
     #[test]

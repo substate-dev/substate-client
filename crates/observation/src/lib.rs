@@ -12,7 +12,7 @@ mod worktrees;
 pub use fingerprints::{Fingerprints, HunkFingerprint};
 pub use git::{
     Place, SetupIssue, anchor, branch, contains, default_branch, follow, git, has_remote,
-    hash_object, isolated_git, landed, place, repository_name, run, setup_issue,
+    hash_object, isolated_git, landed, place, repository_name, run, setup_issue, unpushed,
 };
 pub use names::{Clash, NameCheck, Other, Worktree};
 use std::io;

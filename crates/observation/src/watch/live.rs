@@ -16,6 +16,7 @@ type Update = io::Result<(WorkingSet, bool, Fingerprints)>;
 /// Git runs on a worker; no periodic timeout is needed while idle.
 pub struct LiveObserver {
     root: PathBuf,
+    git_dir: PathBuf,
     repository: RepositoryId,
     _watcher: RecommendedWatcher,
     trigger: Trigger,
@@ -42,6 +43,7 @@ impl LiveObserver {
         let (observer, trigger) = GitObserver::open(dir, comparison)?;
         let GitObserver { _watcher, scan } = observer.include_untracked(include_untracked);
         let root = scan.checkout.root.clone();
+        let git_dir = scan.checkout.git_dir.clone();
         let repository = scan.checkout.local_repository()?;
         let (ready, notify) = UnixStream::pair()?;
         ready.set_nonblocking(true)?;
@@ -51,6 +53,7 @@ impl LiveObserver {
             .spawn(move || run(scan, tx, notify))?;
         Ok(Self {
             root,
+            git_dir,
             repository,
             _watcher,
             trigger,
@@ -64,6 +67,11 @@ impl LiveObserver {
     /// Local checkout path for deduplicating watches, never for diagnostics.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Where Git keeps what it knows of this worktree alone. As local as `root`.
+    pub fn git_dir(&self) -> &Path {
+        &self.git_dir
     }
 
     /// Local-only scope shared by linked worktrees, not an authenticated ID.

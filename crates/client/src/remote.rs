@@ -27,7 +27,7 @@ use std::{
     time::Duration,
 };
 use substate_protocol::{
-    Batch, Registration, RepositoryId, Service, SessionId, WorkingSet, checks,
+    Batch, Crossing, Registration, RepositoryId, Service, SessionId, WorkingSet, checks,
     github::{Operation, Record},
     groups::{OPERATOR, PAIRED as GROUPS_PAIRED},
     keys, pairing, validate_session_id,
@@ -729,6 +729,13 @@ impl Service for Remote {
         operation: substate_protocol::failures::Operation,
     ) -> Result<substate_protocol::failures::Answer, &'static str> {
         Self::failures(self, &actor.session, operation)
+    }
+
+    fn crossings(&mut self, actor: &Registration) -> Result<Vec<Crossing>, &'static str> {
+        match self.exchange(&actor.session, Request::Crossings)? {
+            Response::Crossings { crossings } => Ok(crossings),
+            _ => Err("invalid crossings response"),
+        }
     }
 
     fn repository(

@@ -7,7 +7,7 @@ pub(crate) use context::Comparison;
 pub(crate) use context::default_base;
 pub use context::{SetupIssue, branch, default_branch, has_remote, repository_name, setup_issue};
 pub use places::{Place, anchor, follow, place};
-pub use runs::{contains, run};
+pub use runs::{contains, run, unpushed};
 
 use crate::Fingerprints;
 use std::collections::BTreeMap;

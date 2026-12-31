@@ -1,5 +1,6 @@
 mod calls;
 mod comments;
+mod crossings;
 mod deploys;
 mod embedded;
 mod events;
@@ -91,6 +92,8 @@ struct Subscription {
     comments: Vec<Heard>,
     // And the news of failing tests.
     failures: Vec<u64>,
+    // And the crossings it warns of.
+    crossings: Vec<(String, String)>,
     first: bool,
     invalidated: bool,
     subscribed: bool,
@@ -230,9 +233,10 @@ impl Subscription {
         }
     }
 
-    /// A wake as this listener asked for it.
+    /// A wake as this listener asked for it. One that warns of a crossing
+    /// stops the push it was read for.
     fn reply(&self, batch: &Batch, text: String) -> Reply {
-        if self.json {
+        let wake = if self.json {
             // Advice and notes are told as words, not as a key's value.
             let named = |n: &&substate_protocol::keys::Notice| {
                 n.kind == substate_protocol::keys::Kind::Changed
@@ -248,10 +252,16 @@ impl Subscription {
             let other = keys.len() < batch.keys.len()
                 || !self.names.is_empty()
                 || !self.comments.is_empty()
-                || !self.failures.is_empty();
+                || !self.failures.is_empty()
+                || !self.crossings.is_empty();
             Reply::Changed { keys, other, text }
         } else {
             Reply::Wake(text)
+        };
+        if self.crossings.is_empty() {
+            wake
+        } else {
+            Reply::Stop(Box::new(wake))
         }
     }
 
@@ -455,6 +465,7 @@ impl<S: Connection> Daemon<'_, S> {
         self.names.printed(&sub.id, sub.names.clone());
         comments::printed(session, sub.comments.clone());
         session.failures.extend(&sub.failures);
+        session.warned.extend(sub.crossings.iter().cloned());
         if let Some(binding) = &mut session.binding {
             self.live.told(binding);
         }
@@ -585,6 +596,7 @@ impl<S: Connection> Daemon<'_, S> {
                 names: BTreeSet::new(),
                 comments: vec![],
                 failures: vec![],
+                crossings: vec![],
                 first: true,
                 invalidated: true,
                 subscribed: false,
@@ -1050,6 +1062,9 @@ impl<S: Connection> Daemon<'_, S> {
         let (after, number) = (session.cursor, peer.id);
         let near = Comments::ask(&self.live, session);
         let told = session.failures.clone();
+        let read = sub.action == Action::Read;
+        let root = session.binding.as_ref().filter(|_| read);
+        let root = root.map(|binding| binding.root.clone());
         let woken = self.calls.start(
             &mut self.service,
             actor,
@@ -1060,6 +1075,7 @@ impl<S: Connection> Daemon<'_, S> {
                     batch: service.wait(actor, after),
                     near: (near, answer),
                     heard,
+                    crossings: crossings::ask(service, actor, root.as_deref()),
                 }
             },
             move |woken| Answer::Peer(number, ForPeer::Batch(woken)),
@@ -1128,7 +1144,9 @@ impl<S: Connection> Daemon<'_, S> {
             .filter(|_| sub.action != Action::Codex)
             .map_or_else(BTreeSet::new, |root| self.names.news(id, &root));
         let news = self.comments.told(sub, &self.live, session);
-        let wakes = !sub.names.is_empty() || news.wakes || failures.wakes;
+        let warning = crossings::news(session, woken.crossings);
+        let told = !sub.names.is_empty() || !warning.said.is_empty();
+        let wakes = told || news.wakes || failures.wakes;
         let alone = wakes || (read && !(news.text.is_empty() && failures.text.is_empty()));
         // On its own the news confirms nothing the service told.
         let said = said.or_else(|| {
@@ -1147,20 +1165,15 @@ impl<S: Connection> Daemon<'_, S> {
             }
             return Ok(true);
         };
-        let session = &self.state.sessions[id];
         text.push_str(&names::said(&sub.names, &self.live, &self.state));
         text.push_str(&failures.text);
         text.push_str(&news.text);
+        warning.append(&mut text);
+        sub.crossings = warning.said;
         sub.failures = failures.heard;
         sub.comments = news.heard;
         if sub.labelled {
-            // One listener for several sessions says which work each wake is for.
-            let at = session
-                .binding
-                .as_ref()
-                .map(|b| (self.live.branch(&b.root), b.root.display().to_string()));
-            let (branch, root) = at.unwrap_or_else(|| (None, id.0.clone()));
-            text = output::for_worktree(branch, &root, &text);
+            text = self.labelled(id, &text);
         }
         let session = self.state.sessions.get_mut(id).expect("registered session");
         if session.expected.replace(batch.position) != Some(batch.position) {
@@ -1184,6 +1197,14 @@ impl<S: Connection> Daemon<'_, S> {
         // wake has left.
         peer.deadline = Some(clock() + REQUEST_TIMEOUT);
         Ok(sent)
+    }
+
+    /// One listener for several sessions says which work each wake is for.
+    fn labelled(&self, id: &SessionId, text: &str) -> String {
+        let binding = self.state.sessions[id].binding.as_ref();
+        let at = binding.map(|b| (self.live.branch(&b.root), b.root.display().to_string()));
+        let (branch, root) = at.unwrap_or_else(|| (None, id.0.clone()));
+        output::for_worktree(branch, &root, text)
     }
 
     // Whether the service is answering a call for the peer's session.

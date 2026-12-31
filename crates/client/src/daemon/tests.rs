@@ -15,7 +15,7 @@ use std::time::Instant;
 use substate_protocol::comments::{self as notes, Anchor, Comment, Mine};
 use substate_protocol::github::{Kind, Notice, Operation, Record, Status};
 use substate_protocol::{
-    Advice, Registration, Signal, Told, WorkingSet, diagnostics::Diagnostic, keys,
+    Advice, Crossing, Registration, Signal, Told, WorkingSet, diagnostics::Diagnostic, keys,
 };
 use substate_testkit::keys::{With, landed, tell, watch};
 
@@ -29,6 +29,7 @@ struct TestService {
     key_calls: Arc<Mutex<Vec<(SessionId, keys::Operation)>>>,
     record: Arc<Mutex<Option<keys::Record>>>,
     comments: Arc<Mutex<Vec<Comment>>>,
+    crossings: Arc<Mutex<Vec<Crossing>>>,
     no_app: Arc<AtomicBool>,
     offline: Arc<AtomicBool>,
     reject_wait: bool,
@@ -142,6 +143,7 @@ impl TestService {
             key_calls: Arc::default(),
             record: Arc::default(),
             comments: Arc::default(),
+            crossings: Arc::default(),
             no_app: Arc::default(),
             offline: Arc::default(),
             reject_wait: false,
@@ -342,6 +344,10 @@ impl Service for TestService {
         }
         let near = |c: &&Comment| paths.iter().any(|path| c.covers(path));
         Ok(comments.iter().filter(near).cloned().collect())
+    }
+
+    fn crossings(&mut self, _: &Registration) -> Result<Vec<Crossing>, &'static str> {
+        Ok(self.crossings.lock().unwrap().clone())
     }
 
     fn report(&mut self, actor: &Registration, work: WorkingSet) -> Result<u64, &'static str> {
@@ -899,6 +905,7 @@ fn starting() -> Peer {
         names: BTreeSet::new(),
         comments: vec![],
         failures: vec![],
+        crossings: vec![],
         first: true,
         invalidated: true,
         subscribed: false,
@@ -918,6 +925,7 @@ fn woken(batch: Result<Option<Batch>, &'static str>) -> Woken {
         batch,
         near: (notes::Operation::Near { paths, heard }, Ok(vec![])),
         heard: vec![],
+        crossings: vec![],
     }
 }
 
@@ -993,6 +1001,68 @@ fn a_session_in_a_linked_worktree_is_another_and_only_it_ends() {
     assert_ne!(id, linked);
     assert_eq!(*lab.service.calls(), [(linked, keys::Operation::End)]);
     assert!(lab.heard.no_report());
+}
+
+/// A lab with a session in the linked worktree too, and that one's id.
+fn joined_linked() -> (Lab, SessionId) {
+    let (lab, _) = joined();
+    let (linked, _) = lab.start("linked", &lab.repo.linked);
+    (lab, linked)
+}
+
+impl Lab {
+    /// Runs `git worktree` on the linked worktree, as its user would.
+    #[track_caller]
+    fn worktree(&self, args: &[&str]) {
+        worktrees::git(&self.repo.main, &[&["worktree"], args].concat());
+    }
+
+    #[track_caller]
+    fn removes_linked(&self) {
+        self.worktree(&["remove", "--force", self.repo.linked.to_str().unwrap()]);
+    }
+}
+
+#[test]
+fn a_listener_ends_with_its_removed_worktree() {
+    let (lab, linked) = joined_linked();
+    let stream = lab.connect();
+    send(&stream, &command(Action::Wait, "linked", &lab.repo.linked)).unwrap();
+    lab.until("waits=1 ");
+    lab.removes_linked();
+    let heard = Listener(io::BufReader::new(stream)).hears();
+    assert!(matches!(heard, Ok(Reply::Ended)), "{:?}", heard.err());
+    assert_eq!(*lab.service.calls(), [(linked, keys::Operation::End)]);
+}
+
+#[test]
+fn a_session_whose_worktree_went_while_no_daemon_ran_ends_with_the_next() {
+    let (mut lab, linked) = joined_linked();
+    lab.stop();
+    lab.removes_linked();
+    lab.serve();
+    lab.until("active=1 ");
+    assert_eq!(*lab.service.calls(), [(linked, keys::Operation::End)]);
+}
+
+/// Git still knows the worktree: it moved, or is on a drive not mounted now.
+fn kept_after(goes: impl FnOnce(&Lab, &str)) {
+    let (mut lab, _) = joined_linked();
+    lab.stop();
+    goes(&lab, &format!("{}-moved", lab.repo.linked.display()));
+    lab.serve();
+    lab.read();
+    assert!(lab.service.calls().is_empty());
+}
+
+#[test]
+fn a_session_outlives_its_worktrees_move() {
+    kept_after(|lab, to| lab.worktree(&["move", lab.repo.linked.to_str().unwrap(), to]));
+}
+
+#[test]
+fn a_session_outlives_a_worktree_that_is_only_out_of_reach() {
+    kept_after(|lab, to| fs::rename(&lab.repo.linked, to).unwrap());
 }
 
 #[test]
@@ -2317,6 +2387,18 @@ fn a_session_behind_is_woken_once_as_the_first_worktree_withdraws() {
 }
 
 #[test]
+fn a_session_behind_is_woken_as_the_first_worktree_is_removed() {
+    let lab = overlapping();
+    lab.read();
+    let first = lab.repo.linked.to_str().unwrap();
+    let woken = lab.wakes_to(|| {
+        worktrees::git(&lab.repo.main, &["worktree", "remove", "--force", first]);
+        lab.until("active=1 ");
+    });
+    assert!(woken.contains("resume."), "{woken}");
+}
+
+#[test]
 fn a_session_can_tell_from_another_worktree_but_not_end_from_there() {
     let (lab, said) = (overlapping(), "b caps posts at 10 a day");
     // The branch of the linked worktree finds its session.
@@ -2599,4 +2681,67 @@ fn a_computers_name_is_offered_until_taken_and_not_forever() {
     assert_eq!(attempts(1), (1, vec![]));
     assert_eq!(attempts(2), (2, vec![2]));
     assert_eq!(attempts(9), (3, vec![2, 10]));
+}
+
+/// A session whose file another changes too, neither pushed.
+fn crossed() -> (Lab, SessionId) {
+    let (lab, id) = joined();
+    lab.service.crosses(FILE);
+    (lab, id)
+}
+
+impl TestService {
+    /// `add-vat` changes a line of this file too.
+    fn crosses(&self, path: &str) {
+        self.crossings.lock().unwrap().push(Crossing {
+            other: "7f3a".into(),
+            branch: Some("add-vat".into()),
+            shared: false,
+            doing: None,
+            places: [(path.into(), vec![substate_testkit::lines(1..=2)])].into(),
+        });
+    }
+}
+
+#[test]
+fn a_read_warns_of_a_crossing_once() {
+    let (lab, _) = crossed();
+    let [first, again] = [lab.read(), lab.read()];
+    assert!(first.starts_with("add-vat is changing"), "{first}");
+    assert_eq!(again, "");
+}
+
+#[test]
+fn a_read_warns_again_only_of_another_file() {
+    let (lab, _) = crossed();
+    lab.read();
+    lab.service.crosses("other.txt");
+    let told = lab.read();
+    assert!(told.contains("other.txt") && !told.contains(FILE), "{told}");
+}
+
+/// The answer to a read that goes away before it says it printed it.
+fn abandoned(lab: &Lab, id: &SessionId) -> Reply {
+    let reply = lab.listener(Action::Read, id).hears().unwrap();
+    let deadline = Instant::now() + REQUEST_TIMEOUT;
+    while lab.noted(Event::OutputFailed, 0) == 0 {
+        assert!(Instant::now() < deadline, "still printing");
+        thread::yield_now();
+    }
+    reply
+}
+
+#[test]
+fn a_warning_stops_the_command_and_comes_again_if_it_was_not_printed() {
+    let (lab, id) = crossed();
+    let reply = abandoned(&lab, &id);
+    assert!(matches!(reply, Reply::Stop(wake) if matches!(*wake, Reply::Wake(_))));
+    assert!(lab.read().contains("Said once"));
+}
+
+#[test]
+fn a_crossing_wakes_no_listener() {
+    let (lab, id) = crossed();
+    let told = lab.wakes_to(|| lab.service.wakes(&id, changed(2)));
+    assert!(!told.contains("add-vat"), "{told}");
 }

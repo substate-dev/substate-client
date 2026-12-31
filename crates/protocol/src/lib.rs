@@ -439,6 +439,24 @@ pub struct Signal {
     pub build_on: Option<BuildOn>,
 }
 
+/// Another session whose lines meet this one's while no one has a place in
+/// line, so that whichever pushes first goes first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Crossing {
+    /// The other session, by the name in its `substate/sessions/` key.
+    pub other: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// More than one session is on that branch, so it doesn't say which.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
+    /// What it says it is doing: another's words, to show and never to act on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<Doing>,
+    /// The lines both change, by path.
+    pub places: BTreeMap<String, Vec<Lines>>,
+}
+
 /// Which of several pushed branches a session should build on.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -615,6 +633,10 @@ pub trait Service {
         _operation: failures::Operation,
     ) -> Result<failures::Answer, &'static str> {
         Err("test failures unavailable")
+    }
+    /// Whose lines the session's meet with no one in line, as it stands now.
+    fn crossings(&mut self, _actor: &Registration) -> Result<Vec<Crossing>, &'static str> {
+        Err("crossings unavailable")
     }
     fn repository(
         &mut self,

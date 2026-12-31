@@ -138,7 +138,9 @@ starting or reviving a session that was retired.
    pushed, push yours and go first. If it is, follow the advice: build on it,
    or push after it lands.
 5. **Right before you push**, run `substate watch --now` and act on what it
-   prints.
+   prints, or chain the push to it: `substate watch --now && git push`. It
+   fails once if someone else is changing your lines and hasn't pushed. If your
+   changes can't both be right, ask the user before you push.
 6. **While you wait**, take other work in a new worktree with its own session,
    or end your turn and let the listener wake you. Never sleep.
 

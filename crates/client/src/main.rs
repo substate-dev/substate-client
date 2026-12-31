@@ -163,6 +163,9 @@ enum Reply {
         other: bool,
         text: String,
     },
+    /// The reply it holds, after which the command fails: what the caller
+    /// chained to it, such as a push, must not run yet.
+    Stop(Box<Reply>),
     Error(String),
 }
 
@@ -233,7 +236,15 @@ fn communicate(
         let Some(reply) = replies.next()? else {
             continue;
         };
+        let reply = match reply {
+            Reply::Stop(reply) => {
+                STOPS.store(true, Ordering::Relaxed);
+                *reply
+            }
+            reply => reply,
+        };
         match reply {
+            Reply::Stop(_) => return Err(io::Error::other("unexpected reply")),
             Reply::FileView(_) => return Err(io::Error::other("unexpected file view")),
             Reply::Advice(_) => return Err(io::Error::other("unexpected advice position")),
             Reply::Done => return Ok(()),
@@ -648,6 +659,9 @@ fn gone() -> std::sync::MutexGuard<'static, Vec<Gone>> {
 /// Whether this watch only added its keys to a running listener.
 static ADDED: AtomicBool = AtomicBool::new(false);
 
+/// Whether what was printed makes this command fail.
+static STOPS: AtomicBool = AtomicBool::new(false);
+
 fn send_request(args: &[&str], request: Request, out: impl Write) -> io::Result<()> {
     let starts = args.first() == Some(&"start");
     if starts && let Request::Session { action, .. } = &request {
@@ -864,6 +878,9 @@ fn dispatch() -> io::Result<i32> {
         if let Some(line) = own_session().and_then(|id| same_issue::others(&id)) {
             eprintln!("{}", paint::warning(&line));
         }
+    }
+    if STOPS.load(Ordering::Relaxed) {
+        return Ok(1);
     }
     if ADDED.load(Ordering::Relaxed) {
         return Ok(0);

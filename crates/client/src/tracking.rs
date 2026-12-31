@@ -98,18 +98,18 @@ fn offer(home: &Home) -> io::Result<()> {
     let files: Vec<_> = files.iter().map(|f| f.display().to_string()).collect();
     let files = files.join(" and ");
     let ask = if io::stdin().is_terminal() && identity::agent().is_none() {
-        format!("To have them use it in all your repositories, add this line to {files}:")
+        format!(
+            "Agents often skip Substate unless their instructions mention it. To have them use \
+             it in all your repositories, add this line to {files}:"
+        )
     } else {
         format!(
-            "Ask the user whether to add this line to {files}, which covers all their \
-             repositories. Add it only if they say yes:"
+            "Without this line, some agents never use Substate and don't say so. Tell the user \
+             that, and ask whether to add it to {files}. It covers all their repositories, and \
+             new ones still ask before they are tracked. Add it only if they say yes:"
         )
     };
-    writeln!(
-        io::stdout(),
-        "\nAgents often skip Substate unless their instructions mention it. {ask}\n\n{}",
-        crate::skills::LINE
-    )?;
+    writeln!(io::stdout(), "\n{ask}\n\n{}", crate::skills::LINE)?;
     // Only once it was said.
     fs::write(marker, "")
 }

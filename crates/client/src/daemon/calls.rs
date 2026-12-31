@@ -11,7 +11,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use substate_protocol::comments::{Comment, Operation as Near};
-use substate_protocol::{Batch, Registration, Service, SessionId, keys::Record};
+use substate_protocol::{Batch, Crossing, Registration, Service, SessionId, keys::Record};
 
 /// What the service answered, for the serving thread to act on.
 pub(super) enum Answer {
@@ -31,6 +31,8 @@ pub(super) struct Woken {
     pub near: (Near, Result<Vec<Comment>, &'static str>),
     /// The news of failing tests the service now knows was heard.
     pub heard: Vec<u64>,
+    /// Whose lines meet the session's, for one that reads before it pushes.
+    pub crossings: Vec<Crossing>,
 }
 
 pub(super) struct Done {

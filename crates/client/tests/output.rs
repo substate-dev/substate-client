@@ -1,6 +1,7 @@
+use substate_client::output::crossings::warning;
 use substate_client::output::{Who, for_worktree, hints, news, state, wake, wake_with};
 use substate_protocol::{
-    Advice, Batch, BuildOn, ReportId, SessionId, Signal, Told,
+    Advice, Batch, BuildOn, Crossing, Doing, ReportId, SessionId, Signal, Told,
     github::{Kind, Notice},
     keys,
 };
@@ -398,6 +399,65 @@ fn what_to_do_about_lines_met_is_whole_however_long_the_places() {
         assert!(line.chars().count() <= 400, "{line}");
         assert!(line.ends_with("\"one line\"."), "{line}");
     }
+}
+
+fn crossing(branch: &str, says: Option<Doing>) -> Crossing {
+    Crossing {
+        other: "7f3a".into(),
+        branch: Some(branch.into()),
+        shared: false,
+        doing: says,
+        places: [("src/billing/invoice.js".into(), vec![lines(21..=23)])].into(),
+    }
+}
+
+fn doing(text: &str, needs_you: bool) -> Doing {
+    Doing {
+        text: text.into(),
+        at: 1,
+        needs_you,
+        past: false,
+    }
+}
+
+#[test]
+fn a_warning_before_a_push_says_who_and_the_three_ways_on() {
+    let says = doing("Splitting invoice into functions", false);
+    assert_eq!(
+        warning(&[crossing("add-vat", Some(says))]),
+        "add-vat is changing src/billing/invoice.js lines 21–22 too, and hasn't pushed. It says it is: \"Splitting invoice into functions\"\n\n\
+         If the changes can't all be right, ask your user before you push: substate start --needs-you \"the choice\"\n\
+         If it should go first, settle it: substate tell add-vat \"one line\"\n\
+         Otherwise push now: you go first.\n\n\
+         Said once. This command failed so that nothing after it ran.\n"
+    );
+}
+
+/// What a warning of this session says of what it does.
+fn told_of(says: Doing) -> String {
+    let text = warning(&[crossing("add-vat", Some(says))]);
+    let (_, said) = text.lines().next().unwrap().split_once("pushed. ").unwrap();
+    said.into()
+}
+
+#[test]
+fn a_warning_quotes_what_the_other_waits_for_and_what_is_old() {
+    let old = Doing {
+        past: true,
+        ..doing("Adding VAT", false)
+    };
+    assert_eq!(told_of(old), "It last said: \"Adding VAT\"");
+    assert_eq!(
+        told_of(doing("Choose the\u{202e} rounding", true)),
+        "It is waiting for its user: \"Choose the\u{fffd} rounding\""
+    );
+}
+
+#[test]
+fn a_warning_of_several_names_three_and_addresses_none() {
+    let text = warning(&["a", "b", "c", "d"].map(|branch| crossing(branch, None)));
+    assert!(text.contains("1 more session is changing lines of yours too."));
+    assert!(text.contains("If one of them should go first, settle it: substate tell OTHER"));
 }
 
 /// A yield to a session whose branch isn't known.

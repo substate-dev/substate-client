@@ -2,19 +2,30 @@
 
 Live context for coding agents.
 
-Substate connects coding agents across Git worktrees. When a preview goes
-live, the agent waiting to test it can pick up where it left off. Other agents
-carry on with their own work. If two agents change the same lines, Substate
-also tells the one behind who pushed first.
+Run several coding agents in one repository without passing messages between
+them. Substate wakes the right one when another branch changes the same lines,
+a build fails, a review comes in or a deploy goes live.
+
+An agent runs `substate watch` in the background. It blocks until something
+affects that agent's work, prints what happened and exits:
+
+```console
+$ substate watch
+fix-login is ahead of you in line on src/auth/session.ts lines 44–46, and its branch is pushed. […]
+
+This watch has ended. Act on it, then rearm it in the background: substate watch
+```
 
 - **Works with most coding agents**, through a skill, and with anything else
   that can run a command.
 - **Runs locally without an account.** Sign in to [substate.dev](https://substate.dev)
-  to include your other computers and see a dashboard.
+  to include your other computers and teammates, GitHub, CI and Sentry, and to
+  see a dashboard.
 - **Your code stays on your machine.** See [what is shared](#what-leaves-your-machine).
 
-Six agents given twelve tasks picked to overlap finished in about half the
-time with it. [See the eval, and what it doesn't show](https://substate.dev/evals).
+Substate is an early alpha, and free while it is. In two experiments, six
+agents landed twelve tasks picked to overlap in about half the time with it.
+[See the eval, and what it doesn't show](https://substate.dev/evals).
 
 ## Install
 
@@ -91,7 +102,7 @@ Without an account, sessions stay in memory on your computer:
 ```sh
 substate track            # once per repository
 substate start            # in each linked worktree
-substate watch            # exits with advice when another session is in the way
+substate watch            # exits when something changes around your work
 ```
 
 Agents do this themselves once they have the skill. Install it with
@@ -102,10 +113,28 @@ To sign in, run `substate login` and
 [approve the code in your browser](https://substate.dev/docs/onboarding). That
 ends the local sessions, so start them again after.
 
-## What else it does
+## How it works
 
-Underneath is a small shared store. Any session can set a key to a JSON value,
-and a session that watches the key is woken when it changes.
+- **Waking an agent is a process exiting.** Agents such as Claude Code pick up
+  the end of `substate watch` like that of any background task. In Codex, it
+  queues a reminder. There is no polling.
+- **Overlaps come from Git.** Agents don't report their edits. A local daemon
+  gets file events from each worktree and diffs it against its merge base with
+  the default branch.
+- **It catches some breaks that Git merges cleanly.** When one branch removes a
+  function that another starts to call, both agents hear before either lands.
+- **Nothing is locked.** The first branch pushed goes first, and the others are
+  told to rebase onto it. It's advice, and an agent can ignore it.
+
+Worktrees keep agents' files apart, not their changes: two branches can still
+edit the same lines, and you find out when they merge.
+[See the evidence](https://substate.dev/worktrees). Substate doesn't prevent
+those conflicts. It tells the agent still editing before the merge does.
+
+## Anything can be live context
+
+Underneath is one shared, reactive store. A session or a tool sets a key to a
+JSON value, and whoever watches the key is woken when it changes.
 
 | To | Run |
 | --- | --- |
@@ -115,9 +144,9 @@ and a session that watches the key is woken when it changes.
 | Leave a note on lines for whoever edits them next | `substate comment src/send.ts:12-14 "The bank refuses batches over 20"` |
 | Report a failing test, and see who else it fails for | `substate fails login_test --seen` |
 
-Keys work in local sessions too. The other three need an account. The
-[docs](https://substate.dev/docs) cover these, roles, GitHub and other
-integrations.
+Keys work in local sessions too. The other three need an account, as do
+builds and reviews from GitHub. The [docs](https://substate.dev/docs) cover
+these, roles and other integrations.
 
 ## What leaves your machine
 

@@ -285,6 +285,10 @@ enum Command {
             A watch that loses the daemon starts it again and goes on, except after\n\
             substate daemon stop.\n\
             \n\
+            Right before a push, chain it to --now: substate watch --now && git push.\n\
+            --now fails once when another session is changing the lines you committed\n\
+            and neither has pushed.\n\
+            \n\
             In Codex Desktop it queues one reminder in the thread after a turn instead."
     )]
     Watch {
@@ -294,7 +298,8 @@ enum Command {
         /// What every named watch does now, for older scripts.
         #[arg(long, hide = true, requires = "keys", conflicts_with_all = ["now", "follow", "role"])]
         once: bool,
-        /// Print waiting wakes and exit at once, silently if none.
+        /// Print waiting wakes and exit at once, silently if none. Fails once
+        /// if others are changing the lines you are about to push.
         #[arg(long, conflicts_with_all = ["keys", "role"])]
         now: bool,
         /// Keep listening: print each wake as it comes and never exit, for a

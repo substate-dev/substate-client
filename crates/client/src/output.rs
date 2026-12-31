@@ -1,5 +1,6 @@
 //! Terminal output shared by direct CLI reads and tool delivery.
 pub mod comments;
+pub mod crossings;
 pub mod failures;
 pub mod hints;
 use hints::{Lookup, guidance};
@@ -562,9 +563,16 @@ fn groups_for_display(signals: Vec<(usize, Signal)>) -> Vec<Item> {
     groups.into_iter().map(Item::Signals).collect()
 }
 
+/// A path, the first and last of each run of lines there, and a label.
+type Place<'a> = (
+    &'a str,
+    std::collections::BTreeSet<(u32, u32)>,
+    Option<String>,
+);
+
 /// Each path once, in the order told, with its line ranges.
 fn places(signals: &[(usize, Signal)], label: impl Fn(&Signal) -> Option<String>) -> String {
-    let mut paths = Vec::<(&str, std::collections::BTreeSet<(u32, u32)>, Option<String>)>::new();
+    let mut paths = Vec::<Place<'_>>::new();
     for (_, s) in signals {
         let i = paths
             .iter()
@@ -577,6 +585,10 @@ fn places(signals: &[(usize, Signal)], label: impl Fn(&Signal) -> Option<String>
             paths[i].1.insert((r.start.get(), r.end.get()));
         }
     }
+    listed(&paths)
+}
+
+fn listed(paths: &[Place<'_>]) -> String {
     let mut text = String::new();
     for (i, (path, ranges, label)) in paths.iter().enumerate() {
         let mut place = field(path, 96);

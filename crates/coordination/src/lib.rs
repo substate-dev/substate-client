@@ -1,5 +1,6 @@
 //! Advisory overlap decisions for one authorised scope. The service supplies
 //! validated snapshots in stream order, decides liveness and delivers signals.
+mod crossings;
 pub mod github;
 pub mod groups;
 pub mod keys;
@@ -10,6 +11,7 @@ pub mod routing;
 pub mod saved;
 mod tally;
 
+pub use crossings::crossings;
 pub use memory::Memory;
 
 use ranges::Ranges;

@@ -7,7 +7,8 @@ use crate::{
 };
 use std::collections::BTreeMap;
 use substate_protocol::{
-    Audience, Batch, Registration, ReportId, Scope, Service, SessionId, Told, WorkingSet, keys,
+    Audience, Batch, Crossing, Registration, ReportId, Scope, Service, SessionId, Told, WorkingSet,
+    keys,
 };
 
 pub struct Memory {
@@ -197,6 +198,13 @@ impl Service for Memory {
         stream.keys.reflect_sessions(&ctx);
         stream.keys.tell(told(signals, Told::Advice), &ctx);
         Ok(position)
+    }
+
+    fn crossings(&mut self, actor: &Registration) -> Result<Vec<Crossing>, &'static str> {
+        let stream = self.streams.get(personal(actor)?);
+        Ok(stream.map_or_else(Vec::new, |stream| {
+            crate::crossings(&stream.coordinator, &actor.session, &stream.active)
+        }))
     }
 
     fn wait(&self, actor: &Registration, after: u64) -> Result<Option<Batch>, &'static str> {

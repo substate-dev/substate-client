@@ -162,6 +162,9 @@ fn today() -> u64 {
 pub struct Binding {
     pub actor: Registration,
     pub(super) root: PathBuf,
+    /// Where Git keeps what it knows of `root`, once that was watched.
+    #[serde(default)]
+    git_dir: Option<PathBuf>,
     /// A random ID the sessions at `root` share, which says nothing of it.
     #[serde(default)]
     checkout: Option<String>,
@@ -222,6 +225,45 @@ struct Activity {
 }
 
 impl Binding {
+    /// Whether Git has let go of the linked worktree at `root`, so nobody can
+    /// end the session from there. One that moved, or is on a drive not mounted
+    /// now, Git still knows.
+    fn removed(&self) -> bool {
+        let gone = |path: &Path| {
+            path.symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        if !gone(&self.root) {
+            return false;
+        }
+        let Some(git_dir) = &self.git_dir else {
+            return false;
+        };
+        // REPOSITORY/worktrees/NAME. Git also removes an empty `worktrees`.
+        let repository = git_dir
+            .parent()
+            .filter(|dir| dir.ends_with("worktrees"))
+            .and_then(Path::parent);
+        repository.is_some_and(Path::is_dir) && gone(git_dir)
+    }
+
+    /// Its worktree is watched from now on, as `tree`. True if that is news to keep.
+    fn watches(&mut self, tree: &Tree) -> bool {
+        self.run.watching = true;
+        let git_dir = Some(tree.observer.git_dir().to_owned());
+        let news = self.git_dir != git_dir;
+        self.git_dir = git_dir;
+        news
+    }
+
+    fn end(&mut self) -> Result<(), &'static str> {
+        if !self.ending() {
+            self.ending = Some(new_report_id().map_err(|_| "cannot generate report ID")?);
+        }
+        self.run.retry = Duration::ZERO;
+        Ok(())
+    }
+
     fn update_labels(&mut self, action: &Action, tree: &Tree) -> Result<(), &'static str> {
         let Action::StartWith(update) = action else {
             return Ok(());
@@ -853,12 +895,7 @@ impl Live {
                 return Err("session is registered in another worktree");
             }
             if action == &Action::End {
-                if !binding.ending() {
-                    binding.ending =
-                        Some(new_report_id().map_err(|_| "cannot generate report ID")?);
-                }
-                binding.run.retry = Duration::ZERO;
-                return Ok(());
+                return binding.end();
             }
             if binding.ending() {
                 return Err("session is still ending");
@@ -881,6 +918,7 @@ impl Live {
         let mut binding = Binding {
             actor,
             root,
+            git_dir: None,
             checkout: Some(checkout),
             agent: None,
             surface: None,
@@ -1068,6 +1106,7 @@ impl Live {
         for (id, session) in &mut state.sessions {
             let active = session.active(now);
             let b = session.binding.as_mut().expect("live registration");
+            dirty |= !b.ending() && b.removed() && b.end().is_ok();
             if b.ending() {
                 if b.finish(id, calls, trace, now) {
                     closed.push(id.clone());
@@ -1089,7 +1128,7 @@ impl Live {
                     b.run.retry = now + RETRY;
                     continue;
                 }
-                b.run.watching = true;
+                dirty |= b.watches(&self.trees[&b.root]);
                 trace.event(Event::WatchStart, now, Some(id), 0);
             }
         }
@@ -1175,6 +1214,7 @@ fn bound(
     Binding {
         actor: fixture.actor(&fixture.sessions[0]).unwrap(),
         root: PathBuf::new(),
+        git_dir: None,
         checkout: Some("c".repeat(32)),
         agent: None,
         surface: None,
