@@ -306,6 +306,9 @@ impl Transport {
         ) {
             request = request.header(wire::GUARD.0, wire::GUARD.1);
         }
+        if matches!(endpoint, wire::STREAM | pairing::STREAM) {
+            request = request.header(wire::CLIENT, env!("CARGO_PKG_VERSION"));
+        }
         if endpoint == pairing::CLOUD
             && let Some(key) = &self.key
         {

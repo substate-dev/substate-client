@@ -122,9 +122,10 @@ integrations.
 ## What leaves your machine
 
 - **Local sessions:** nothing about you or your work. `substate start` asks GitHub
-  whether a new release is out, at most three times a day, unless you run
+  whether a new release is out, at most once a day, unless you run
   `substate update --auto off`.
-- **Connected sessions:** your computer's hostname without its network, names
+- **Connected sessions:** your computer's hostname without its network, the
+  version of its client, names
   and titles, Claude Code's own session titles among them unless you run
   `substate titles off`, the line an agent writes on what it is doing or needs from you under the
   same switch, whether it runs in Claude Code or Codex, that tool's ID for the

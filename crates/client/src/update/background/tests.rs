@@ -68,7 +68,7 @@ fn a_release_that_needs_a_person_changes_nothing() {
 }
 
 #[test]
-fn a_start_looks_at_most_three_times_a_day() {
+fn a_start_looks_at_most_once_a_day() {
     let dir = tempfile::tempdir().unwrap();
     let looked = dir.path().join(UPDATE_LOOKED);
     let ago = |hours: u64| {
@@ -82,5 +82,5 @@ fn a_start_looks_at_most_three_times_a_day() {
         due(&looked).unwrap()
     };
     let first = [(); 2].map(|()| due(&looked).unwrap());
-    assert_eq!((first, ago(7), ago(9)), ([true, false], false, true));
+    assert_eq!((first, ago(23), ago(25)), ([true, false], false, true));
 }

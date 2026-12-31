@@ -229,6 +229,9 @@ pub const HEALTH: &str = "health";
 pub const REVIEWS: &str = "reviews";
 /// The built-in family of where branches are in GitHub's merge queue.
 pub const MERGE_QUEUE: &str = "merge-queue";
+/// The built-in family of branches whose pull request closed unmerged, where
+/// a CI of one's own has the `land/` keys that would say so.
+pub const PULL_REQUESTS: &str = "pull-requests";
 /// Under a reviewer's key, the comments they gave without a verdict.
 pub const COMMENTS: &str = "comments";
 /// A session's part for what it was told that wakes it.

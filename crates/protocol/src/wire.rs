@@ -11,6 +11,10 @@ pub const STREAM: &str = "/v1/stream/events";
 /// header's name and value.
 pub const GUARD: (&str, &str) = ("x-substate", "1");
 
+/// The header that names the client's version as it opens its stream. A server from before it
+/// passes over it, and a client from before it sends none.
+pub const CLIENT: &str = "substate-client";
+
 pub const SNAPSHOTS: &str = "/v1/stream/snapshots";
 pub const NDJSON: &str = "application/x-ndjson";
 

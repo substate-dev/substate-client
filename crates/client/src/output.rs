@@ -311,6 +311,7 @@ fn closed_notice(n: &keys::Notice) -> Option<String> {
     let branch = n
         .key
         .strip_prefix(substate_coordination::keys::LANDINGS)
+        .or_else(|| keys::in_family(&n.key, keys::PULL_REQUESTS))
         .filter(|_| n.status == substate_coordination::github::CLOSED)?;
     let link = n.link.as_deref()?;
     Some(format!(

@@ -494,8 +494,55 @@ fn a_pull_request_opened_again_is_no_longer_closed() {
     assert_eq!(again(merged()).value("land/topic"), Some("landed".into()));
 }
 
+const CLOSED: &str = "substate/pull-requests/topic";
+
+/// CI has the landings, and says this of `Topic`.
+fn ci_says(status: &str) -> Board {
+    on_pull().reported("ci", &["land/**"], &[("land/topic", report(status))])
+}
+
 #[test]
-fn a_ci_that_reports_landings_has_the_say_over_a_pull_request() {
-    let held = ci().value("land/topic");
-    assert_eq!(ci().pulled(&Pull::Closed).value("land/topic"), held);
+fn a_ci_that_reports_landings_has_the_say_over_a_merge() {
+    let board = ci_says("failed");
+    let held = board.told("a");
+    let board = board.pulled(&merged());
+    assert_eq!(board.value("land/topic"), Some("failed".into()));
+    assert_eq!(board.told("a"), held);
+    assert!(board.store.status(CLOSED).is_empty());
+}
+
+#[test]
+fn a_close_wakes_its_session_where_a_ci_reports_landings() {
+    for status in ["failed", "try-running"] {
+        let board = ci_says(status).pulled(&Pull::Closed);
+        let notice = board.notice("a", CLOSED);
+        let told = (notice.status.as_str(), notice.kind);
+        assert_eq!(told, ("closed", Kind::Changed));
+        assert_eq!(notice.link.as_deref(), Some(PULL));
+        assert_eq!(board.value("land/topic"), Some(status.into()));
+        assert_eq!(board.told("b"), NOBODY);
+    }
+}
+
+#[test]
+fn a_close_beside_a_ci_is_told_once_and_expires() {
+    let board = ci_says("failed").pulled(&Pull::Closed).reads("a");
+    let again = board.pulled(&Pull::Closed);
+    assert_eq!(again.told("a"), NOBODY);
+    assert!(again.record(CLOSED).expires_at.is_some());
+}
+
+#[test]
+fn a_pull_request_opened_again_beside_a_ci_is_no_longer_closed() {
+    let closed = ci_says("failed").pulled(&Pull::Closed).reads("a");
+    let open = closed.pulled(&Pull::Open);
+    assert_eq!((open.told("a"), open.value(CLOSED)), (vec![], None));
+}
+
+#[test]
+fn a_ci_that_lands_a_branch_may_close_its_pull_request() {
+    for status in ["running", "landed"] {
+        let board = ci_says(status).pulled(&Pull::Closed);
+        assert!(board.store.status(CLOSED).is_empty());
+    }
 }

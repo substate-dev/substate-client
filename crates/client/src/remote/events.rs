@@ -202,6 +202,9 @@ mod tests {
             headers.contains(&"accept: text/event-stream".into()),
             stream
         );
+        let client = format!("{}: {}", wire::CLIENT, env!("CARGO_PKG_VERSION"));
+        let listens = [wire::STREAM, pairing::STREAM].contains(&route);
+        assert_eq!(headers.contains(&client), listens);
         let (name, value) = wire::GUARD;
         assert_eq!(headers.contains(&format!("{name}: {value}")), paired);
         let body = serde_json::to_vec(body).unwrap();

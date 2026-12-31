@@ -464,6 +464,13 @@ fn a_review_and_a_failed_check_say_where_to_look() {
              you go on with it. https://github.com/o/r/pull/12",
         ),
         (
+            "substate/pull-requests/topic",
+            "closed",
+            None,
+            "The pull request for topic was closed without merging. Find out why before \
+             you go on with it. https://github.com/o/r/pull/12",
+        ),
+        (
             "substate/health/topic",
             "red",
             Some("src/app.rs line 42"),

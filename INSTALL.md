@@ -68,8 +68,9 @@ Substate updates itself, unless Homebrew or Nix installed it. An update:
 - leaves a local-only daemon running, since its sessions live in its memory
 - brings an installed skill up to date, unless you edited it
 
-The service tells signed-in computers when a release is out. `substate start`
-also looks on GitHub, at most three times a day, on local-only installs too.
+The service tells signed-in computers of the newest release at most once a day,
+or at once if a fix is urgent. `substate start` also looks on GitHub, at most
+once a day, on local-only installs too.
 
 `substate update --auto off` stops this on your computer and `--auto on`
 starts it again. `--auto` alone says which it is.

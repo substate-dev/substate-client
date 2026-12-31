@@ -19,8 +19,8 @@ use substate_client::remote::{UPDATE_LOCK, UPDATE_LOOKED};
 pub(crate) const AUTO: &str = "--auto-update";
 pub(crate) const SETTLE: &str = "--after-update";
 
-/// Three times a day, the user's choice of 26 Dec 2026.
-const EVERY: Duration = Duration::from_secs(8 * 60 * 60);
+/// Once a day, as the service tells of releases: the user's choice of 30 Dec 2026.
+const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A test build never updates itself but in a test of that, which signs a
 /// release of its own.
@@ -116,6 +116,8 @@ pub(crate) fn auto(target: Option<&str>) -> io::Result<()> {
         let active = File::open(&path)?;
         let download = Download::verified(dir, &target)?;
         install(&active, &path, &download.0.join("substate"), home.path())?;
+        // One the service told of counts as the day's look too.
+        fs::write(home.path().join(UPDATE_LOOKED), CURRENT)?;
     }
     let settled = Command::new(&path).arg(SETTLE).status()?;
     if !settled.success() {

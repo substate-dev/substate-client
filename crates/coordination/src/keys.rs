@@ -1055,9 +1055,10 @@ impl Store {
     }
 
     /// How a pull request ended, in its branch's `land/` key, as a CI of
-    /// one's own reports a landing. It wakes the session on the branch. A key
-    /// a source sets is the source's to say. Returns a new landing's branch
-    /// and commit.
+    /// one's own reports a landing. It wakes the session on the branch. Where
+    /// a source sets that key, what lands is the source's to say. It can't
+    /// know that someone closed a pull request, so a key of Substate's own
+    /// says that. Returns a new landing's branch and commit.
     pub fn pull(
         &mut self,
         branch: &str,
@@ -1065,8 +1066,21 @@ impl Store {
         link: &str,
         ctx: &Context<'_>,
     ) -> Option<(String, String)> {
-        let key = format!("{LANDINGS}{}", crate::github::branch_words(branch));
-        if substate_protocol::keys::validate_key(&key).is_err() || self.owned(&key) {
+        let name = crate::github::branch_words(branch);
+        let mut key = format!("{LANDINGS}{name}");
+        let owned = self.owned(&key);
+        if owned {
+            // A merge queue may close what it lands.
+            let lands = self.entries.get(&key).is_some_and(|entry| {
+                matches!(&entry.value, Value::Custom { value, .. }
+                    if matches!(value.as_str(), Some("running" | "landed")))
+            });
+            if matches!(state, Pull::Merged(_)) || (lands && *state == Pull::Closed) {
+                return None;
+            }
+            key = built_in_key(substate_protocol::keys::PULL_REQUESTS, &name);
+        }
+        if substate_protocol::keys::validate_key(&key).is_err() {
             return None;
         }
         let held = self.entries.get(&key).map(|entry| &entry.value);
@@ -1093,8 +1107,12 @@ impl Store {
         if held == Some(&value) {
             return None;
         }
+        let expires_at = (owned && about.is_some()).then_some(ctx.now + LANDED_FOR);
         let source = ctx.source(Writer::Service, BUILT_IN_SOURCE);
-        self.write_reflection(vec![(key, value, about)], &source, ctx);
+        self.write_reflection(vec![(key.clone(), value, about)], &source, ctx);
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.expires_at = expires_at;
+        }
         landing
     }
 
