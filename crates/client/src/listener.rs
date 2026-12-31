@@ -18,6 +18,9 @@ pub(crate) struct Status {
     /// What the session said it is doing, once that is old.
     #[serde(default)]
     pub old_line: Option<String>,
+    /// Whether a listener runs for the session. An older daemon doesn't say.
+    #[serde(default)]
+    pub listening: Option<bool>,
 }
 
 pub(super) fn status(home: &Home, session: &str) -> io::Result<Option<Status>> {
@@ -27,14 +30,14 @@ pub(super) fn status(home: &Home, session: &str) -> io::Result<Option<Status>> {
     status_from(stream, session)
 }
 
-/// What the session said it is doing, once that is old. A daemon too busy to
-/// say so at once isn't worth holding up a command for.
-pub(super) fn old_line(home: &Home, session: &str) -> io::Result<Option<String>> {
+/// The session's status for a reminder. A daemon too busy to say it at once
+/// isn't worth holding up a command for.
+pub(super) fn prompt_status(home: &Home, session: &str) -> io::Result<Option<Status>> {
     let Some(stream) = home.client(false)? else {
         return Ok(None);
     };
     stream.set_read_timeout(Some(Duration::from_millis(500)))?;
-    Ok(status_from(stream, session)?.and_then(|status| status.old_line))
+    status_from(stream, session)
 }
 
 fn status_from(stream: UnixStream, session: &str) -> io::Result<Option<Status>> {

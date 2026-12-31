@@ -2,7 +2,6 @@
 //! it and `substate watch --role` waits for its work. Instructions stay with
 //! the agent.
 use crate::{Home, live::Line, readable, registration, tended};
-use rustix::process::{Pid, getppid};
 use serde_json::Value;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -135,16 +134,15 @@ pub(super) fn watch(
     session: &str,
     line: Option<Line>,
 ) -> io::Result<()> {
-    let caller = getppid();
     let (remote, id) = connect(name, &Action::Watch, session)?;
     registration::say(&Home::private()?, session, &id, line)?;
     let mut drops = 0;
     let e = loop {
-        if let Some(work) = listen(&remote, &id, name, told, caller, &mut drops)? {
+        if let Some(work) = listen(&remote, &id, name, told, &mut drops)? {
             break work;
         }
         std::thread::sleep(EventStream::delay(drops));
-        tended(caller)?;
+        tended()?;
         drops += 1;
     };
     TOLD.get_or_init(|| named(&e));
@@ -161,7 +159,6 @@ fn listen(
     id: &SessionId,
     name: &str,
     told: Option<&str>,
-    caller: Option<Pid>,
     drops: &mut u32,
 ) -> io::Result<Option<Evidence>> {
     // Listen before asking, so work that appears in between still wakes it.
@@ -177,7 +174,7 @@ fn listen(
         {
             return Ok(Some(work.evidence));
         }
-        readable(&reader, caller)?;
+        readable(&reader)?;
         let mut byte = [0];
         match reader.read(&mut byte)? {
             0 => return Ok(None),

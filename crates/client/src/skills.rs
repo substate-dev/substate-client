@@ -20,6 +20,11 @@ const FORMER: &str = "substate";
 // so each release can replace the one before. Never trust a heading, a
 // version string or a marker alongside a potentially edited guide.
 const RELEASED: &[(u64, &str)] = &[
+    // 0.1.36
+    (
+        9072,
+        "7b2b2677ffedcc5278579fbfc341a8637191f8149a79309402b6eaf4155d8c58",
+    ),
     // 0.1.35
     (
         8892,
@@ -312,7 +317,29 @@ pub(super) fn unmentioned() -> io::Result<Vec<PathBuf>> {
             files.push(file);
         }
     }
+    files.extend(opencode(&location("HOME", None)?));
     Ok(files)
+}
+
+/// `OpenCode`'s own instructions, if they are where the line goes. Without
+/// that file it reads Claude Code's, which making this one would turn off.
+fn opencode(home: &Path) -> Option<PathBuf> {
+    let claude = location("CLAUDE_CONFIG_DIR", Some(home.join(".claude"))).ok()?;
+    let config = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let config = config.filter(|dir| dir.is_absolute());
+    let config = config
+        .unwrap_or_else(|| home.join(".config"))
+        .join("opencode");
+    let file = config.join("AGENTS.md");
+    let text = fs::read(&file).ok();
+    let mentions = |text: &[u8]| {
+        String::from_utf8_lossy(text)
+            .to_lowercase()
+            .contains("substate")
+    };
+    let wanted = text.map_or_else(|| !claude.is_dir(), |text| !mentions(&text));
+    let guide = home.join(".agents/skills").join(NAME).join("SKILL.md");
+    (config.is_dir() && guide.is_file() && wanted).then_some(file)
 }
 
 /// Bring the guides that are here to this release's, after an update. One

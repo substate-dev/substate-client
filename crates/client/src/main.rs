@@ -1,6 +1,7 @@
 //! Single Unix client and on-demand daemon.
 mod args;
 mod base;
+mod caller;
 mod cli;
 mod cloud;
 mod codex;
@@ -29,10 +30,10 @@ mod tracking;
 mod update;
 mod watch;
 
+use caller::tended;
 use live::Line;
 use runtime::Home;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::process::{Pid, getppid};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::io::{self, BufRead, Read, Write};
@@ -193,7 +194,7 @@ fn exchange(stream: UnixStream, request: Request, out: impl Write) -> io::Result
 
 /// Wait until there is something to read. A tool can disappear without
 /// killing its wait subprocess: end on reparenting, even if no wake ever arrives.
-fn readable(stream: &UnixStream, caller: Option<Pid>) -> io::Result<()> {
+fn readable(stream: &UnixStream) -> io::Result<()> {
     let mut fds = [PollFd::new(stream, PollFlags::IN)];
     let timeout = Timespec {
         tv_sec: 1,
@@ -201,19 +202,10 @@ fn readable(stream: &UnixStream, caller: Option<Pid>) -> io::Result<()> {
     };
     loop {
         let ready = poll(&mut fds, Some(&timeout))?;
-        tended(caller)?;
+        tended()?;
         if ready != 0 {
             return Ok(());
         }
-    }
-}
-
-/// Refuse to go on once the process that started this one has gone.
-fn tended(caller: Option<Pid>) -> io::Result<()> {
-    if getppid() == caller {
-        Ok(())
-    } else {
-        Err(io::Error::other("wait caller exited"))
     }
 }
 
@@ -223,7 +215,6 @@ fn communicate(
     home: Option<&Home>,
     mut out: impl Write,
 ) -> io::Result<()> {
-    let caller = getppid();
     let (name, dir) = match &request {
         Request::Session { id, dir, .. } => (Some(id.0.clone()), Some(dir.display().to_string())),
         _ => (None, None),
@@ -231,7 +222,7 @@ fn communicate(
     let mut replies = listener::Replies::open(stream, request, home)?;
     loop {
         if replies.blocking && !replies.buffered() {
-            readable(replies.stream(), caller)?;
+            readable(replies.stream())?;
         }
         let Some(reply) = replies.next()? else {
             continue;
@@ -724,6 +715,12 @@ fn send_request(args: &[&str], request: Request, out: impl Write) -> io::Result<
             if first {
                 started(&home)?;
             }
+            if starts
+                && home.is_embedded()
+                && let Some(notice) = substate_client::remote::count_local(Home::base()?.path())
+            {
+                writeln!(io::stdout(), "\n{notice}")?;
+            }
             Ok(())
         }
         None if checkout_command => Err(io::Error::other(
@@ -820,6 +817,7 @@ fn internal(args: &[OsString]) -> Option<io::Result<()>> {
 }
 
 fn dispatch() -> io::Result<i32> {
+    caller::caller();
     // Pass the original argv through after `run`'s delimiter, including
     // non-UTF-8 paths, flags and empty strings.
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -889,8 +887,8 @@ fn dispatch() -> io::Result<i32> {
         eprintln!("{}", paint::warning(&line));
     }
     let again = rearm(&roles::again(&words), &gone());
-    if silent && again.is_none() {
-        remind(&words);
+    if again.is_none() {
+        remind(&words, silent);
     }
     if let Some(line) = again {
         // Agents act on a wake and forget the listener; say it where they look.
@@ -983,25 +981,43 @@ fn moved(words: &[&str]) -> Option<String> {
     base::moved(&own_session()?)
 }
 
+/// What start says when nothing would wake the agent, with how to listen where
+/// its tool needs more than a background command.
+fn unheard() -> String {
+    let how = if identity::in_opencode() {
+        "Run substate watch with the shell tool's background option set to true, not with &, and leave it running when you finish: OpenCode starts a new turn when it ends."
+    } else {
+        "Run substate watch in the background."
+    };
+    format!("Nothing is listening for this session. {how}")
+}
+
 /// The session of this checkout.
 fn own_session() -> Option<String> {
     Some(identity::default_session().ok()?.0)
 }
 
 /// Tell an agent that what it last said it is doing is old, on a command it
-/// runs anyway. A watch asks for the next line itself. The command is done:
-/// whatever goes wrong here is left unsaid.
-fn remind(words: &[&str]) {
+/// runs anyway, unless that command said it anew. A watch asks for the next
+/// line itself. Start also says when nothing would wake the agent. The command
+/// is done: whatever goes wrong here is left unsaid.
+fn remind(words: &[&str], silent: bool) {
     const ACT: [&str; 12] = [
         "start", "watch", "unwatch", "set", "read", "keys", "tell", "rule", "prompt", "comment",
         "comments", "fails",
     ];
-    if !words.first().is_some_and(|command| ACT.contains(command)) {
+    let starts = words.first() == Some(&"start");
+    let acts = words.first().is_some_and(|command| ACT.contains(command));
+    if !starts && !(silent && acts) {
         return;
     }
-    let old = || listener::old_line(&Home::select(false).ok()?, &own_session()?).ok()?;
-    if let Some(line) = old() {
+    let status = || listener::prompt_status(&Home::select(false).ok()?, &own_session()?).ok()?;
+    let Some(status) = status() else { return };
+    if let Some(line) = status.old_line.filter(|_| silent) {
         eprintln!("{}", paint::warning(&titles::old(&line)));
+    }
+    if starts && status.listening == Some(false) {
+        eprintln!("{}", paint::warning(&unheard()));
     }
 }
 

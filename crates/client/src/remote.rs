@@ -3,7 +3,7 @@
 mod analytics;
 mod cloud;
 mod computer;
-pub use analytics::{UsageListener, record_usage};
+pub use analytics::{UsageListener, count_local, record_usage};
 pub use cloud::{Environment, Join, KEY_VARIABLE, join, run as cloud_run};
 pub use computer::{connect, disconnect, enrol, refused, signed_in, standing};
 mod events;

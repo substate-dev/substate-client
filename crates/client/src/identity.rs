@@ -48,6 +48,13 @@ pub(super) fn agent() -> Option<String> {
     ids.iter().any(|id| !id.is_empty()).then(|| ids.join("/"))
 }
 
+/// Whether opencode 2 runs this command. Version 1 has no such ID, and can't
+/// start a turn when a command ends. With another tool's ID too, either may
+/// have begun the other.
+pub(super) fn in_opencode() -> bool {
+    agent().is_none() && std::env::var_os("OPENCODE_SESSION_ID").is_some_and(|id| !id.is_empty())
+}
+
 /// Where that agent's tool runs, if it says. An editor or a script is neither.
 pub(super) fn surface() -> Option<Surface> {
     let var = |name| std::env::var(name).unwrap_or_default();

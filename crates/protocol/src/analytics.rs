@@ -28,6 +28,9 @@ pub enum Command {
     Read,
     Wait,
     End,
+    /// A day on which a computer started a session that stays on it, without an
+    /// account. Sent once that day, with the computer's own random value.
+    Local,
 }
 
 impl Command {
@@ -38,7 +41,7 @@ impl Command {
     /// is a copy of this list, which Python cannot read: change both.
     #[must_use]
     pub const fn counted(self) -> bool {
-        matches!(self, Self::Login | Self::Start | Self::End)
+        matches!(self, Self::Login | Self::Start | Self::End | Self::Local)
     }
 }
 

@@ -1,7 +1,7 @@
 //! Hosted command completions under the account's counting value, or a
 //! random install value until the service has given one. Completely
 //! separate from Trace.
-use super::{HOSTED, Remote, Transport};
+use super::{Endpoint, HOSTED, Remote, Transport};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -11,7 +11,7 @@ use std::os::unix::{
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use substate_protocol::analytics::{ACCOUNT, Account, Completion, Lookup, PATH};
+use substate_protocol::analytics::{ACCOUNT, Account, Command, Completion, Lookup, PATH};
 use substate_protocol::wire;
 
 pub(super) fn analytics_enabled() -> bool {
@@ -125,6 +125,57 @@ pub fn record_usage(home: &Path, mut event: Completion) {
     }
 }
 
+/// The last day, in UTC, this computer said or counted that it is used without an account.
+const LOCAL_DAY: &str = "analytics-local";
+
+/// What a computer is told the day before its first count, and no sooner sent.
+const NOTICE: &str = "From tomorrow, Substate counts the days this computer uses it without an account. A count holds \
+a random ID and nothing about you, your repositories or your code. To turn it off, set \
+SUBSTATE_ANALYTICS=0 in the shell that runs your agent. Agents: tell the user this once.";
+
+#[derive(Debug, PartialEq, Eq)]
+enum LocalUse {
+    Tell,
+    Count,
+    Done,
+}
+
+/// What a start without an account does about the count today. The day is kept first, so a
+/// count that fails is not tried again, and one that cannot be kept is never sent.
+fn local_use(home: &Path, today: u64) -> LocalUse {
+    let path = home.join(LOCAL_DAY);
+    let last = match fs::read_to_string(&path) {
+        Ok(last) => Some(last),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return LocalUse::Done,
+    };
+    let today = today.to_string();
+    if last.as_ref() == Some(&today) || fs::write(&path, today).is_err() {
+        return LocalUse::Done;
+    }
+    last.map_or(LocalUse::Tell, |_| LocalUse::Count)
+}
+
+/// A session that stays on this computer started: count the day, once the computer was told a
+/// day before. `home` is the one every repository here shares, so a computer counts once.
+/// Gives what to tell.
+#[must_use]
+pub fn count_local(home: &Path) -> Option<&'static str> {
+    if !analytics_enabled() {
+        return None;
+    }
+    match local_use(home, substate_protocol::now() / (24 * 60 * 60)) {
+        LocalUse::Tell => return Some(NOTICE),
+        LocalUse::Count => Endpoint::Hosted.connect().usage(Completion {
+            command: Command::Local,
+            success: true,
+            install: install(home),
+        }),
+        LocalUse::Done => {}
+    }
+    None
+}
+
 /// One lossy kernel queue per hosted daemon. Only the daemon lock holder
 /// may bind this socket in the private home or remove it after a crash.
 pub struct UsageListener(PathBuf);
@@ -178,8 +229,6 @@ impl Drop for UsageListener {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use substate_protocol::analytics::Command;
-
     #[test]
     fn only_ordinary_hosted_runs_count() {
         assert!(enabled(|_| None));
@@ -241,6 +290,22 @@ mod tests {
         keep(&home.path().join(KEPT_ACCOUNT), [7; 16]);
         forget_account(home.path());
         assert_eq!(identity(home.path()), own);
+    }
+
+    #[test]
+    fn a_computer_is_told_a_day_before_its_first_count() {
+        let home = tempfile::tempdir().unwrap();
+        let days = [5, 5, 6, 6, 9].map(|day| local_use(home.path(), day));
+        let [tell, count, done] = [LocalUse::Tell, LocalUse::Count, LocalUse::Done];
+        assert_eq!(days, [tell, LocalUse::Done, count, done, LocalUse::Count]);
+    }
+
+    #[test]
+    fn a_day_that_cannot_be_kept_is_never_counted() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join(LOCAL_DAY)).unwrap();
+        let days = [5, 6].map(|day| local_use(home.path(), day));
+        assert_eq!(days, [LocalUse::Done, LocalUse::Done]);
     }
 
     #[test]

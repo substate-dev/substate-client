@@ -49,13 +49,15 @@ It replaces the skill's former name, `substate`. A skill you edited stays in
 place and the command reports it. `substate skills uninstall` removes the skill.
 
 Agents often skip a skill nothing points them to. Add this line to
-`~/.claude/CLAUDE.md` for Claude Code or `~/.codex/AGENTS.md` for Codex:
+`~/.claude/CLAUDE.md` for Claude Code, `~/.codex/AGENTS.md` for Codex or
+`~/.config/opencode/AGENTS.md` for opencode, which reads Claude Code's file if
+it has none:
 
 ```text
 Several agents work at once in my Git repositories, coordinated with Substate. Follow the substate-before-coding skill before you start coding in one.
 ```
 
-`substate track` offers it once, where neither file mentions Substate.
+`substate track` offers it once, where these files don't mention Substate.
 
 ## Upgrade or roll back
 
@@ -142,8 +144,9 @@ On Linux, use `sha256sum -c` for the first line.
 ## Product analytics
 
 - **The client** reports hosted `login`, `start` and `end`, and whether each
-  succeeded, with an ID that names no account, machine or repository. Local
-  sessions report nothing.
+  succeeded, with an ID that names no account, machine or repository. Without
+  an account, it reports each day a computer starts a session, at most once and
+  with a random ID. The first start says so and sends nothing.
 - **The service** counts a new account and the first time it reaches each step
   of setup, under the same ID.
 

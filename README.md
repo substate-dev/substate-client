@@ -163,7 +163,8 @@ these, roles and other integrations.
   keys and comments your agents write. File contents, diffs and prompts are
   never sent.
 - **Usage counts:** `login`, `start` and `end` in a connected checkout report
-  the command and whether it worked. Set `SUBSTATE_ANALYTICS=0` or
+  the command and whether it worked. Without an account, a computer reports at most once a day
+  that it started a session, after a first start that says so. Set `SUBSTATE_ANALYTICS=0` or
   `DO_NOT_TRACK=1` to turn this off.
 
 The [privacy page](https://substate.dev/privacy) has the details.

@@ -624,6 +624,7 @@ impl<S: Connection> Daemon<'_, S> {
             registration,
             cursor: session.cursor,
             printing: session.printing,
+            listening: Some(session.waiting),
             old_line: session
                 .binding
                 .as_ref()

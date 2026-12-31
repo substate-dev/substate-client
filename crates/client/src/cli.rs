@@ -36,8 +36,9 @@ with your workspace, run substate login once on this computer. Give each
 linked worktree a session of its own. The client keeps its files in
 ~/.substate, or SUBSTATE_HOME when set to an absolute directory.
 
-Without a login, sessions send nothing, and start only asks GitHub whether a
-new release is out. With one, login, start and end also send the command,
+Without a login, sessions stay on this computer. Start asks GitHub whether a
+new release is out, and counts each day of use at PostHog EU with a random ID,
+once it has told you so a day before. With a login, login, start and end also send the command,
 whether it worked and an ID that names no account to PostHog EU. Set SUBSTATE_ANALYTICS=0 to opt out.
 Local diagnostics stay on this computer. Colour shows only at a terminal, and
 --color never or NO_COLOR turns it off.";
@@ -169,7 +170,8 @@ enum Command {
             \n\
             The checkout gets a session of its own, and so does a second agent there.\n\
             Others know it by its branch and title. Start says who is already at work\n\
-            in the checkout: Substate can't tell their edits apart. Repeat start to change its labels:\n\
+            in the checkout: Substate can't tell their edits apart. It also says when\n\
+            nothing listens for the session. Repeat start to change its labels:\n\
             leave a flag out to keep its value, or pass \"\" to clear it."
     )]
     Start {
@@ -284,6 +286,10 @@ enum Command {
             worktrees, it takes over from that listener instead.\n\
             A watch that loses the daemon starts it again and goes on, except after\n\
             substate daemon stop.\n\
+            \n\
+            --now prints what is unread and returns, for a tool that isn't told when a\n\
+            background command ends. Such a tool shouldn't start a listener: one whose\n\
+            shell has gone stops, and leaves its advice for --now.\n\
             \n\
             Right before a push, chain it to --now: substate watch --now && git push.\n\
             --now fails once when another session is changing the lines you committed\n\

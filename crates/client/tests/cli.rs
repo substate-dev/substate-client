@@ -1949,6 +1949,58 @@ fn a_new_line_is_no_longer_old() {
     assert_eq!(doing.told(), None);
 }
 
+const UNHEARD: &str = "Nothing is listening for this session.";
+
+#[test]
+fn a_start_says_when_nothing_listens() {
+    let said = Doing::new().cli("start", &["--doing", "Land it"]);
+    assert!(said.contains(UNHEARD), "{said}");
+}
+
+/// How a start in a shell with these variables says to listen.
+fn how_to_listen(tool: &[(&str, &str)]) -> String {
+    let doing = Doing::new();
+    let mut start = doing.run.command("start");
+    for name in [
+        "CLAUDE_CODE_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "OPENCODE_SESSION_ID",
+    ] {
+        start.env_remove(name);
+    }
+    start
+        .env_remove("SUBSTATE_FIXTURE")
+        .envs(tool.iter().copied())
+        .current_dir(&doing.repo.main);
+    let said = Started::from(&mut start).finish().err;
+    let mut lines = said.lines().filter(|line| line.contains(UNHEARD));
+    lines.next().unwrap().to_owned()
+}
+
+#[test]
+fn only_opencode_hears_of_its_background_option() {
+    let session = ("OPENCODE_SESSION_ID", "ses_1");
+    let nested = [session, ("CLAUDE_CODE_SESSION_ID", "1")];
+    let named = [&[session][..], &nested, &[("OPENCODE", "1")], &[]]
+        .map(|tool| how_to_listen(tool).contains("OpenCode"));
+    assert_eq!(named, [true, false, false, false]);
+}
+
+#[test]
+fn a_start_says_nothing_of_a_listener_that_runs() {
+    let doing = Doing::new();
+    let mut watch = doing.run.command("watch");
+    let _listener = Started::from(
+        watch
+            .env_remove("SUBSTATE_FIXTURE")
+            .current_dir(&doing.repo.main),
+    );
+    eventually(|| match doing.cli("start", &[]) {
+        said if said.contains(UNHEARD) => Err(said),
+        _ => Ok(()),
+    });
+}
+
 /// Keeps a private file in a home.
 fn keep(path: &Path, data: &Value) {
     fs::write(path, data.to_string()).unwrap();

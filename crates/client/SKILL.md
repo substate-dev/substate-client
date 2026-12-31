@@ -104,9 +104,11 @@ while waiting for the user. Reuse a running one.
   reminder in the thread after a turn. On that reminder, run
   `substate watch --now`; empty means no unread advice. If the watch says Codex
   reminders are unavailable, it exits on advice instead: read its output.
-- **Any other tool:** run `substate watch` in the background if the end of a
-  background command reaches you. If it doesn't, run `substate watch --now`
-  before you edit and before you push.
+- **Any other tool:** if `substate start` names your tool and says how to
+  listen, do that. Otherwise run `substate watch` in the background only if your
+  tool starts a turn when a background command ends. If it doesn't, don't start
+  a listener: nobody would read what it prints. Run `substate watch --now`
+  before you edit, before you push and before you end a turn.
 
 Every watch ends with the command that rearms it. Act on the advice, then run
 that command in the background, with `--doing`, before anything else, even
