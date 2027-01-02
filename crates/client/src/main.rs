@@ -498,6 +498,7 @@ fn request_for(dir: &Path, action: Action, json: bool, labelled: bool) -> io::Re
             surface: agent.as_ref().and_then(|_| identity::surface()),
             remote: agent.as_ref().and_then(|_| identity::remote()),
             agent,
+            marked: acts.then(identity::marked).flatten(),
             ..live::Said::default()
         }),
     })

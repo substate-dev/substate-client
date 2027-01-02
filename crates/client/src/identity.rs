@@ -2,7 +2,7 @@
 //! of it. Separate from the daemon's opaque registration ID.
 use std::io;
 use std::path::Path;
-use substate_protocol::{SessionId, Surface};
+use substate_protocol::{SessionId, Surface, Tool};
 
 pub(super) fn default_session() -> io::Result<SessionId> {
     session_in(&std::env::current_dir()?)
@@ -53,6 +53,68 @@ pub(super) fn agent() -> Option<String> {
 /// have begun the other.
 pub(super) fn in_opencode() -> bool {
     agent().is_none() && std::env::var_os("OPENCODE_SESSION_ID").is_some_and(|id| !id.is_empty())
+}
+
+/// What each other tool sets on the commands its agent runs, by its own source or documentation,
+/// and for Antigravity and Cursor by what is seen of them. A tool's own terminal, where a person
+/// types, sets none of these. Kilo Code began as OpenCode and sets its variable too, so it comes
+/// first and a tool is told by the first line that fits.
+const MARKS: [(Tool, &[&str]); 10] = [
+    (Tool::KiloCode, &["KILO"]),
+    (Tool::Opencode, &["OPENCODE_SESSION_ID", "OPENCODE"]),
+    (Tool::Antigravity, &["ANTIGRAVITY_AGENT"]),
+    (Tool::Cursor, &["CURSOR_AGENT"]),
+    (Tool::GeminiCli, &["GEMINI_CLI"]),
+    (Tool::QwenCode, &["QWEN_CODE"]),
+    (Tool::Copilot, &["COPILOT_CLI", "COPILOT_AGENT_SESSION_ID"]),
+    (Tool::Cline, &["CLINE_ACTIVE"]),
+    (Tool::RooCode, &["ROO_ACTIVE", "ROO_CLI_RUNTIME"]),
+    (Tool::Goose, &["GOOSE_TERMINAL"]),
+];
+
+/// The tool, other than Claude Code and Codex, whose agent runs this command. With two of them,
+/// one runs in the other, and which can't be told: then none.
+pub(super) fn marked() -> Option<Tool> {
+    marked_by(|name| std::env::var(name).is_ok_and(|value| !value.is_empty()))
+}
+
+fn marked_by(set: impl Fn(&str) -> bool) -> Option<Tool> {
+    let mut found = MARKS
+        .iter()
+        .filter(|(_, names)| names.iter().any(|name| set(name)))
+        .map(|(tool, _)| *tool)
+        // Its parent's variable says nothing more.
+        .filter(|tool| *tool != Tool::Opencode || !set("KILO"));
+    let tool = found.next()?;
+    found.next().is_none().then_some(tool)
+}
+
+#[test]
+fn a_tool_is_told_by_what_it_sets_on_its_agents_commands() {
+    let tools = [
+        &["ANTIGRAVITY_AGENT"][..],
+        &["CURSOR_AGENT"],
+        &["OPENCODE"],
+        &["OPENCODE_SESSION_ID", "OPENCODE"],
+        &["KILO", "OPENCODE"],
+        &["COPILOT_AGENT_SESSION_ID"],
+        &["CURSOR_AGENT", "GEMINI_CLI"],
+        &["CURSOR_TRACE_ID"],
+        &[],
+    ]
+    .map(|names| marked_by(|name| names.contains(&name)));
+    let told = [
+        Some(Tool::Antigravity),
+        Some(Tool::Cursor),
+        Some(Tool::Opencode),
+        Some(Tool::Opencode),
+        Some(Tool::KiloCode),
+        Some(Tool::Copilot),
+        None,
+        None,
+        None,
+    ];
+    assert_eq!(tools, told);
 }
 
 /// Where that agent's tool runs, if it says. An editor or a script is neither.

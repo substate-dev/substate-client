@@ -1798,6 +1798,14 @@ fn titled(fake: &Fake, id: &str) -> [Value; 2] {
 }
 
 #[test]
+fn a_start_says_which_other_tool_its_agent_runs_in() {
+    let fake = Fake::new();
+    let mut start = fake.command("start");
+    start.env("ANTIGRAVITY_AGENT", "1");
+    assert_eq!(fake.answers(&mut start, true)["marked"], "antigravity");
+}
+
+#[test]
 fn a_session_takes_its_title_from_its_own_claude_code_transcript() {
     let (fake, doing) = (Fake::new(), json!("Fix the test"));
     for (id, title) in [

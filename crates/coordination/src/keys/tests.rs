@@ -156,6 +156,45 @@ fn a_record_says_who_set_it_and_when() {
     );
 }
 
+const TASK: &str = "task/audit/queries";
+
+/// `a` handed out a task with its scope, and `b` took it without a word more.
+fn taken(key: &str) -> Board {
+    let open = set(key, "open").explained("Escape the names", "https://example.com/1");
+    board().does("a", open).sets("b", key, "taken")
+}
+
+#[test]
+fn a_task_keeps_its_scope_when_another_session_takes_it() {
+    let record = taken(TASK).record(TASK);
+    assert_eq!(
+        (
+            record.status.as_str(),
+            record.detail.as_deref(),
+            record.link
+        ),
+        ("taken", Some("Escape the names"), None)
+    );
+}
+
+#[test]
+fn a_task_takes_a_new_scope_when_one_is_given() {
+    let again = set(TASK, "open").explained("Escape them all", "https://example.com/2");
+    let record = taken(TASK).does("a", again).record(TASK);
+    assert_eq!(record.detail.as_deref(), Some("Escape them all"));
+}
+
+#[test]
+fn a_task_that_is_cleared_loses_its_scope() {
+    let cleared = taken(TASK).sets("a", TASK, Json::Null);
+    assert_eq!(cleared.record(TASK).detail, None);
+}
+
+#[test]
+fn any_other_key_loses_its_detail_at_the_next_set() {
+    assert_eq!(taken(KEY).record(KEY).detail, None);
+}
+
 #[test]
 fn every_session_reads_the_same_record() {
     let read = ready().does("b", state(KEY));

@@ -211,12 +211,40 @@ pub struct Doing {
     pub past: bool,
 }
 
-/// The tool a session runs in.
+/// The tool a session runs in. `words::tool` names each, and the client's `identity` tells them
+/// apart. A service older than a tool reads it as none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tool {
     ClaudeCode,
     Codex,
+    Antigravity,
+    Cline,
+    Copilot,
+    Cursor,
+    GeminiCli,
+    Goose,
+    KiloCode,
+    Opencode,
+    QwenCode,
+    RooCode,
+}
+
+impl Tool {
+    pub const ALL: [Self; 12] = [
+        Self::ClaudeCode,
+        Self::Codex,
+        Self::Antigravity,
+        Self::Cline,
+        Self::Copilot,
+        Self::Cursor,
+        Self::GeminiCli,
+        Self::Goose,
+        Self::KiloCode,
+        Self::Opencode,
+        Self::QwenCode,
+        Self::RooCode,
+    ];
 }
 
 /// A session as its tool knows it, which `id` opens only on its own computer.

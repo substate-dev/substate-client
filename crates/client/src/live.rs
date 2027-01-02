@@ -98,6 +98,8 @@ pub struct Said {
     pub title: Option<String>,
     /// The agent that acts as it, if its tool says.
     pub agent: Option<String>,
+    /// The other tool whose agent acts as it, if one says: `identity::marked`.
+    pub marked: Option<Tool>,
     /// Where that agent's tool runs, if it says.
     pub surface: Option<Surface>,
     /// The session's ID on that tool's website, if it has one.
@@ -131,6 +133,16 @@ fn tool(agent: Option<&str>) -> Option<(Tool, &str)> {
     match agent?.split_once('/')? {
         (id, "") if !id.is_empty() => Some((Tool::ClaudeCode, id)),
         ("", id) if !id.is_empty() => Some((Tool::Codex, id)),
+        _ => None,
+    }
+}
+
+/// The tool a session runs in: Claude Code or Codex by its agent's ID, or another by what it
+/// sets. With both, one runs in the other, and which can't be told.
+fn runs_in(agent: Option<&str>, marked: Option<Tool>) -> Option<Tool> {
+    match (agent, marked) {
+        (None, marked) => marked,
+        (agent, None) => tool(agent).map(|(tool, _)| tool),
         _ => None,
     }
 }
@@ -171,6 +183,9 @@ pub struct Binding {
     /// The agent that started or last listened as this session, if its tool says.
     #[serde(default)]
     agent: Option<String>,
+    /// The other tool that agent last said it runs in.
+    #[serde(default)]
+    marked: Option<Tool>,
     #[serde(default)]
     surface: Option<Surface>,
     #[serde(default)]
@@ -318,9 +333,16 @@ impl Binding {
                 })
             },
         );
+        let said_agent = said.agent.is_some();
         let (agent, surface, remote) = match said.agent {
             Some(agent) => (Some(agent), said.surface, said.remote),
             None => (self.agent.clone(), self.surface, self.remote.clone()),
+        };
+        // An agent that says which it is says so with every tool it runs in. One that says
+        // neither changes nothing.
+        let marked = match said.marked {
+            None if !said_agent => self.marked,
+            marked => marked,
         };
         let texts = title.iter().chain(doing.iter().map(|d| &d.text));
         for text in texts {
@@ -328,7 +350,7 @@ impl Binding {
         }
         let shown = title != self.tool_title
             || doing != self.doing
-            || tool(agent.as_deref()) != tool(self.agent.as_deref())
+            || runs_in(agent.as_deref(), marked) != runs_in(self.agent.as_deref(), self.marked)
             || surface != self.surface
             || remote != self.remote;
         if shown && let Some(tree) = tree {
@@ -336,6 +358,7 @@ impl Binding {
         }
         (self.tool_title, self.doing) = (title, doing);
         (self.agent, self.surface, self.remote) = (agent, surface, remote);
+        self.marked = marked;
         Ok(())
     }
 
@@ -409,7 +432,7 @@ impl Binding {
                 .or_else(|| self.labels.task_title.clone());
             report.doing.clone_from(&self.doing);
             report.issue = self.issue_on(work.branch.as_deref());
-            report.tool = tool(self.agent.as_deref()).map(|(tool, _)| tool);
+            report.tool = runs_in(self.agent.as_deref(), self.marked);
             report.tool_session =
                 tool_session(self.agent.as_deref(), self.surface, self.remote.as_deref());
             report.repository_name = self
@@ -921,6 +944,7 @@ impl Live {
             git_dir: None,
             checkout: Some(checkout),
             agent: None,
+            marked: None,
             surface: None,
             remote: None,
             ending: None,
@@ -1217,6 +1241,7 @@ fn bound(
         git_dir: None,
         checkout: Some("c".repeat(32)),
         agent: None,
+        marked: None,
         surface: None,
         remote: None,
         ending: None,
@@ -1315,6 +1340,36 @@ fn one_agent_in_another_names_no_tool() {
         reported(&saying([by("a/", None), by("a/b", None)])).tool,
         None
     );
+}
+
+/// Said from an agent of this other tool.
+#[cfg(test)]
+fn in_tool(tool: Tool) -> Said {
+    Said {
+        marked: Some(tool),
+        ..Said::default()
+    }
+}
+
+#[test]
+fn a_session_names_the_other_tool_its_agent_says_until_another_does() {
+    let tool = |said: [Said; 2]| reported(&saying(said)).tool;
+    let tools = [
+        tool([in_tool(Tool::Antigravity), Said::default()]),
+        tool([in_tool(Tool::Antigravity), in_tool(Tool::Cursor)]),
+        tool([in_tool(Tool::Cursor), by("a/", None)]),
+    ];
+    let named = [Tool::Antigravity, Tool::Cursor, Tool::ClaudeCode].map(Some);
+    assert_eq!(tools, named);
+}
+
+#[test]
+fn an_agent_of_one_tool_in_another_names_no_tool() {
+    let nested = Said {
+        marked: Some(Tool::Antigravity),
+        ..by("a/", None)
+    };
+    assert_eq!(reported(&saying([nested])).tool, None);
 }
 
 /// One that said it was fixing the test, and has moved on.

@@ -1,7 +1,7 @@
 //! What people read for a wire value, written once. The CLI calls these
 //! functions. The dashboard imports `web/words.js`, which `javascript`
 //! writes, so a rename here reaches both.
-use crate::{Advice, groups::State};
+use crate::{Advice, Tool, groups::State};
 use serde::Serialize;
 use std::fmt::Write;
 
@@ -39,6 +39,25 @@ pub fn job(state: State) -> &'static str {
     }
 }
 
+/// A tool, as its makers write its name.
+#[must_use]
+pub fn tool(tool: Tool) -> &'static str {
+    match tool {
+        Tool::ClaudeCode => "Claude Code",
+        Tool::Codex => "Codex",
+        Tool::Antigravity => "Antigravity",
+        Tool::Cline => "Cline",
+        Tool::Copilot => "GitHub Copilot",
+        Tool::Cursor => "Cursor",
+        Tool::GeminiCli => "Gemini CLI",
+        Tool::Goose => "Goose",
+        Tool::KiloCode => "Kilo Code",
+        Tool::Opencode => "OpenCode",
+        Tool::QwenCode => "Qwen Code",
+        Tool::RooCode => "Roo Code",
+    }
+}
+
 fn table<T: Serialize + Copy>(
     out: &mut String,
     name: &str,
@@ -67,6 +86,7 @@ pub fn javascript() -> String {
     );
     table(&mut out, "adviceWords", &ADVICE, advice);
     table(&mut out, "jobWords", &JOBS, job);
+    table(&mut out, "toolNames", &Tool::ALL, tool);
     let _ = writeln!(
         out,
         "export const ruleSource = {:?};",
@@ -81,5 +101,6 @@ fn every_wire_name_has_its_word() {
     let module = javascript();
     assert!(module.contains(r#""yield":"Waiting""#), "{module}");
     assert!(module.contains(r#""uncertain":"Lost contact""#), "{module}");
-    assert_eq!(module.matches("export const ").count(), 4);
+    assert!(module.contains(r#""gemini_cli":"Gemini CLI""#), "{module}");
+    assert_eq!(module.matches("export const ").count(), 5);
 }

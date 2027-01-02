@@ -38,3 +38,17 @@ Use the exact key agreed with the other sessions.
   switch branches. In a name, `*` stands
   for one part and a last `**` for one part or more: `checks/**` covers every
   key under `checks/`. Regular advice also wakes it.
+- Hand out work as tasks: keys named `task/BATCH/NAME`, which the dashboard's
+  **Tasks** lists by batch. Name the batch after its issue when it has one,
+  such as `task/eng-412/queries`: the page then shows the issue's title, where
+  its tracker reports it.
+
+  | To | Run |
+  | --- | --- |
+  | Hand one out | `substate set task/BATCH/NAME open --if-version 0 --detail "SCOPE"` |
+  | Hear of each change | `substate watch 'task/BATCH/**'` |
+  | Take one | `substate set task/BATCH/NAME taken --if-version N` |
+  | Finish it | `substate set task/BATCH/NAME done --commit ID` |
+
+  `N` is the version you read, so the first session to take a task has it.
+  A task keeps its scope when you leave `--detail` out.

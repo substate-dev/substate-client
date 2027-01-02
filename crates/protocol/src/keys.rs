@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 
 /// Starts the key of the setup guide's exercise, before a random part.
 pub const HELLO: &str = "onboarding/hello-";
+/// Starts the key of a task one session hands to others: `task/BATCH/NAME`. The dashboard's
+/// `tasks.js` has a copy, as no page reads this crate.
+pub const TASKS: &str = "task/";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -303,6 +306,7 @@ pub enum About {
     Note(String),
 }
 
+/// `storage/totals.sql` in the server copies this rule, as SQL can't call it: change both.
 #[must_use]
 pub fn built_in(key: &str) -> bool {
     key.split('/').next() == Some(BUILT_IN)

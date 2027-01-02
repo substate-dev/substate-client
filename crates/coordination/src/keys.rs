@@ -9,8 +9,8 @@ use substate_protocol::github::Pull;
 use substate_protocol::issues::{self, Prefixes};
 use substate_protocol::keys::{
     ADVICE, About, BUILT_IN_SOURCE, BuiltIn, Deploy, EXPIRY_SOURCE, Json, Kind, MAX_RULES,
-    MESSAGES, Message, NOTES, Notice, Operation, RULE_SOURCE, Record, SESSIONS, Source, Writer,
-    built_in_key, is_pattern, session_key, watches,
+    MESSAGES, Message, NOTES, Notice, Operation, RULE_SOURCE, Record, SESSIONS, Source, TASKS,
+    Writer, built_in_key, is_pattern, session_key, watches,
 };
 use substate_protocol::state::{Outcome, Rollout};
 use substate_protocol::{SessionId, Signal, Told, WorkingSet};
@@ -828,6 +828,12 @@ impl Store {
         if value.is_null() && empty {
             return Err("no value to clear");
         }
+        // A task's detail is its scope, which whoever takes or finishes it has no reason to repeat.
+        let scope = prior.filter(|_| key.starts_with(TASKS) && !value.is_null());
+        let detail = detail.or_else(|| {
+            let Value::Custom { detail, .. } = &scope?.value;
+            detail.clone()
+        });
         self.publish(
             &key,
             Value::Custom {
